@@ -30,5 +30,23 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  events-db:
+    image: postgres:17-alpine
+    container_name: events-db
+    environment:
+      POSTGRES_DB: events
+      POSTGRES_USER: ticketflow
+      POSTGRES_PASSWORD: ticketflow
+    volumes:
+      - events_db_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432" # 5432 on the host is taken by orders-db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketflow -d events"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   orders_db_data:
+  events_db_data:

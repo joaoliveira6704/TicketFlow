@@ -4,7 +4,8 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "migrate": "node src/db/migrate.js"
   },
   "devDependencies": {
     "@types/bun": "latest",
@@ -15,6 +16,8 @@
     "typescript": "^7"
   },
   "dependencies": {
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "pg": "^8.16.0",
+    "zod": "^3.25.0"
   }
 }
