@@ -1,0 +1,518 @@
+# OpenAPI spec for the Events service, served at /api/events/docs.
+# Keep it in sync with src/routes/ and the Zod schemas in src/controllers/:
+# a new or changed endpoint must be updated here in the same commit.
+openapi: 3.0.3
+info:
+  title: TicketFlow Events API
+  version: 1.0.0
+  description: |
+    Venues and events of the TicketFlow platform.
+
+    **Who is calling.** The API Gateway (Traefik) validates the JWT and passes the caller in two headers:
+    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Until the gateway is in place,
+    send them yourself. Without `X-User-Role` the caller is treated as an anonymous customer.
+
+    **Errors** always have the same body: `{ "error": { "code": "VENUE_BOOKED", "message": "..." } }`.
+
+    **Event lifecycle:** `draft → published → finished | cancelled`. `finished` is set by a background job
+    after the event ends. Finished and cancelled events can't be changed.
+servers:
+  - url: /
+    description: This server (directly on port 3002, or through the gateway)
+tags:
+  - name: Venues
+    description: Places where events happen. Managed by admins.
+  - name: Events
+    description: Events created by organizers. One event per venue per day.
+  - name: Health
+    description: Used by Docker / Swarm to check the service is alive.
+
+paths:
+  /api/events/venues:
+    get:
+      tags: [Venues]
+      summary: List venues
+      description: Public. Sorted by name.
+      parameters:
+        - name: city
+          in: query
+          schema: { type: string }
+          example: Lisboa
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: The venues
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Venue' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Venues]
+      summary: Create a venue (admin)
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VenueCreate' }
+            example: { name: Coliseu dos Recreios, address: Rua das Portas de Santo Antão 96, city: Lisboa, capacity: 4000 }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Venue' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/events/venues/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Venues]
+      summary: Get a venue
+      description: Public.
+      responses:
+        '200':
+          description: The venue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Venue' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Venues]
+      summary: Update a venue (admin)
+      description: Send only the fields to change.
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VenueUpdate' }
+            example: { capacity: 3800 }
+      responses:
+        '200':
+          description: The updated venue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Venue' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Venues]
+      summary: Delete a venue (admin)
+      description: Refused with `VENUE_IN_USE` while any event (in any status) uses the venue.
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/events/venues/{id}/availability:
+    get:
+      tags: [Venues]
+      summary: Is the venue free on a day?
+      description: |
+        A venue holds at most one active (draft or published) event per day, using the Lisbon date of `startsAt`.
+        If the day is taken, `event` shows which event holds it, or `null` when the caller isn't allowed to see it
+        (for example another organizer's draft).
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+          example: '2027-03-14'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '200':
+          description: Availability for that day
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Availability' }
+              examples:
+                free: { value: { available: true, event: null } }
+                taken: { value: { available: false, event: { id: 0b6a2f9e-8d1c-4c5e-9a3b-2f1d7e6c5b4a, title: Jazz Night } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/events:
+    get:
+      tags: [Events]
+      summary: List events
+      description: |
+        What you see depends on who you are:
+        customers (or no headers) see `published` and `finished` events; organizers also see their own events
+        in any status; admins see everything. Sorted by `startsAt`.
+      parameters:
+        - name: q
+          in: query
+          description: Text search in the title
+          schema: { type: string }
+        - name: city
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { $ref: '#/components/schemas/Category' }
+        - name: venueId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/EventStatus' }
+        - name: from
+          in: query
+          description: Only events starting at or after this moment (ISO 8601 with timezone)
+          schema: { type: string, format: date-time }
+          example: '2027-01-01T00:00:00Z'
+        - name: to
+          in: query
+          description: Only events starting at or before this moment
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '200':
+          description: The events the caller can see
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Events]
+      summary: Create an event (organizer or admin)
+      description: |
+        The event starts as a `draft` and the caller becomes its organizer.
+        `startsAt` must be in the future and `endsAt` after it.
+        Refused with `VENUE_BOOKED` if the venue already has an active event on that day.
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventCreate' }
+            example:
+              venueId: 0b6a2f9e-8d1c-4c5e-9a3b-2f1d7e6c5b4a
+              title: Jazz Night
+              description: An evening of live jazz with local bands.
+              category: music
+              startsAt: '2027-03-14T21:00:00Z'
+              endsAt: '2027-03-14T23:30:00Z'
+      responses:
+        '201':
+          description: Created as draft
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/events/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Events]
+      summary: Get an event
+      description: Returns 404 (not 403) when the caller isn't allowed to see it, so drafts stay hidden.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '200':
+          description: The event, with its venue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Events]
+      summary: Update, publish or cancel an event (its organizer or admin)
+      description: |
+        Send only the fields to change.
+        - Text fields (title, description, category) can change while the event is draft or published.
+        - Dates and venue can change only until the first ticket is sold (`EVENT_HAS_SALES`).
+        - `status`: `draft → published` (only before it starts), `published → cancelled`. Anything else is
+          `INVALID_STATUS_TRANSITION`.
+        - Finished and cancelled events can't be changed (`EVENT_CLOSED`).
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventUpdate' }
+            examples:
+              publish: { value: { status: published } }
+              cancel: { value: { status: cancelled } }
+              edit: { value: { title: Jazz Night (sold-out edition) } }
+      responses:
+        '200':
+          description: The updated event
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Events]
+      summary: Delete a draft event (its organizer or admin)
+      description: Only drafts can be deleted (`EVENT_NOT_DRAFT`). Cancel a published event instead.
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      responses:
+        '200':
+          description: The service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: X-User-Id
+      in: header
+      description: The caller's user id (set by the gateway). Optional here.
+      schema: { type: string, format: uuid }
+    UserIdRequired:
+      name: X-User-Id
+      in: header
+      required: true
+      description: The caller's user id (set by the gateway). Missing → 401 `UNAUTHENTICATED`.
+      schema: { type: string, format: uuid }
+    UserRole:
+      name: X-User-Role
+      in: header
+      description: The caller's role (set by the gateway). Missing means `customer`.
+      schema:
+        type: string
+        enum: [admin, organizer, customer]
+        default: customer
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+
+  headers:
+    Location:
+      description: URL of the new resource
+      schema: { type: string }
+
+  schemas:
+    Category:
+      type: string
+      enum: [music, comedy, theatre, dance, circus, gallery, rally, sports, festival, conference, cinema, family, other]
+    EventStatus:
+      type: string
+      enum: [draft, published, finished, cancelled]
+
+    Venue:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: Coliseu dos Recreios }
+        address: { type: string, example: Rua das Portas de Santo Antão 96 }
+        city: { type: string, example: Lisboa }
+        capacity: { type: integer, minimum: 1, example: 4000 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    VenueCreate:
+      type: object
+      additionalProperties: false
+      required: [name, address, city, capacity]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 200 }
+        address: { type: string, minLength: 3, maxLength: 300 }
+        city: { type: string, minLength: 2, maxLength: 100 }
+        capacity: { type: integer, minimum: 1 }
+    VenueUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 2, maxLength: 200 }
+        address: { type: string, minLength: 3, maxLength: 300 }
+        city: { type: string, minLength: 2, maxLength: 100 }
+        capacity: { type: integer, minimum: 1 }
+
+    Event:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        organizerId: { type: string, format: uuid }
+        venueId: { type: string, format: uuid }
+        title: { type: string, example: Jazz Night }
+        description: { type: string, example: An evening of live jazz with local bands. }
+        category: { $ref: '#/components/schemas/Category' }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        eventDate:
+          type: string
+          format: date
+          description: Day of the event in Lisbon time (used for the one-event-per-day rule)
+        status: { $ref: '#/components/schemas/EventStatus' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        venue:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            address: { type: string }
+            city: { type: string }
+            capacity: { type: integer }
+    EventCreate:
+      type: object
+      additionalProperties: false
+      required: [venueId, title, description, category, startsAt, endsAt]
+      properties:
+        venueId: { type: string, format: uuid }
+        title: { type: string, minLength: 3, maxLength: 200 }
+        description: { type: string, minLength: 10, maxLength: 5000 }
+        category: { $ref: '#/components/schemas/Category' }
+        startsAt:
+          type: string
+          format: date-time
+          description: ISO 8601 with timezone, e.g. 2027-03-14T21:00:00Z
+        endsAt: { type: string, format: date-time }
+    EventUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        venueId: { type: string, format: uuid }
+        title: { type: string, minLength: 3, maxLength: 200 }
+        description: { type: string, minLength: 10, maxLength: 5000 }
+        category: { $ref: '#/components/schemas/Category' }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [published, cancelled]
+          description: Publish a draft or cancel a published event
+
+    Availability:
+      type: object
+      properties:
+        available: { type: boolean }
+        event:
+          nullable: true
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            title: { type: string }
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: VENUE_BOOKED }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            VALIDATION_ERROR: { value: { error: { code: VALIDATION_ERROR, message: 'title: String must contain at least 3 character(s)' } } }
+            INVALID_JSON: { value: { error: { code: INVALID_JSON, message: Request body is not valid JSON } } }
+            INVALID_DATES: { value: { error: { code: INVALID_DATES, message: startsAt must be in the future } } }
+            VENUE_NOT_FOUND: { value: { error: { code: VENUE_NOT_FOUND, message: Venue ... not found } } }
+    Unauthorized:
+      description: No X-User-Id header
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: UNAUTHENTICATED, message: Authentication required } }
+    Forbidden:
+      description: The role isn't allowed, or it's someone else's event
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: FORBIDDEN, message: Only admins can manage venues } }
+    NotFound:
+      description: Not found (or not visible to this caller)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            EVENT_NOT_FOUND: { value: { error: { code: EVENT_NOT_FOUND, message: Event ... not found } } }
+            VENUE_NOT_FOUND: { value: { error: { code: VENUE_NOT_FOUND, message: Venue ... not found } } }
+    Conflict:
+      description: The request breaks a business rule
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            VENUE_BOOKED: { value: { error: { code: VENUE_BOOKED, message: The venue already has an event on that day, details: { eventId: 0b6a2f9e-8d1c-4c5e-9a3b-2f1d7e6c5b4a, title: Jazz Night, date: '2027-03-14' } } } }
+            VENUE_IN_USE: { value: { error: { code: VENUE_IN_USE, message: Venue is used by 2 event(s) } } }
+            EVENT_CLOSED: { value: { error: { code: EVENT_CLOSED, message: Event is cancelled and can't be changed } } }
+            EVENT_HAS_SALES: { value: { error: { code: EVENT_HAS_SALES, message: Dates and venue can't change after tickets were sold } } }
+            EVENT_ALREADY_STARTED: { value: { error: { code: EVENT_ALREADY_STARTED, message: Events that already started can't be published } } }
+            INVALID_STATUS_TRANSITION: { value: { error: { code: INVALID_STATUS_TRANSITION, message: Can't change status from draft to cancelled } } }
+            EVENT_NOT_DRAFT: { value: { error: { code: EVENT_NOT_DRAFT, message: Only draft events can be deleted; cancel it instead } } }

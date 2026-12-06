@@ -47,6 +47,21 @@ services:
       timeout: 3s
       retries: 10
 
+  events:
+    build: ./services/events
+    image: ticketflow/events:latest
+    container_name: events
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://ticketflow:ticketflow@events-db:5432/events
+      FINISH_JOB_INTERVAL_MS: "60000"
+    ports:
+      - "3002:3000"
+    depends_on:
+      events-db:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   orders_db_data:
   events_db_data:
