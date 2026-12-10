@@ -37,6 +37,19 @@ services:
       timeout: 3s
       retries: 10
 
+  orders-migrate:
+    image: migrate/migrate:v4.18.1
+    container_name: orders-migrate
+    volumes:
+      - ./services/orders/migrations:/migrations:ro
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable"
+      - "up"
+    depends_on:
+      orders-db:
+        condition: service_healthy
+
   orders:
     build: ./services/orders
     image: ticketflow/orders:latest
@@ -49,6 +62,8 @@ services:
     depends_on:
       orders-db:
         condition: service_healthy
+      orders-migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
     labels:
       - "traefik.enable=true"

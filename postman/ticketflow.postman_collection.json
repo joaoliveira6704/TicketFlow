@@ -2,7 +2,7 @@
   "info": {
     "name": "TicketFlow",
     "_postman_id": "b7d8d7f0-5f5a-4e2f-9e5a-4a4d0f0f0001",
-    "description": "TicketFlow API collection. Use with the Traefik gateway (http://localhost) or direct service ports. /api/tickets requires X-User-Id (forwarded by Traefik after JWT auth in the full stack).",
+    "description": "TicketFlow API collection. Use with the Traefik gateway (http://localhost) or direct service ports. /api/orders and /api/tickets require X-User-Id (forwarded by Traefik after JWT auth in the full stack); order stats also needs X-User-Role: organizer.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,6 +10,8 @@
     { "key": "ordersDirectUrl", "value": "http://localhost:8081" },
     { "key": "ticketsDirectUrl", "value": "http://localhost:8082" },
     { "key": "userId", "value": "00000000-0000-0000-0000-000000000001" },
+    { "key": "userRole", "value": "organizer" },
+    { "key": "eventId", "value": "REPLACE_WITH_EVENT_ID" },
     { "key": "ticketCode", "value": "REPLACE_WITH_TICKET_CODE" },
     { "key": "orderId", "value": "REPLACE_WITH_ORDER_ID" }
   ],
@@ -29,9 +31,16 @@
           }
         },
         {
-          "name": "List orders",
+          "name": "List my orders",
           "request": {
             "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/api/orders",
               "host": ["{{baseUrl}}"],
@@ -43,6 +52,13 @@
           "name": "Get order by id",
           "request": {
             "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/api/orders/{{orderId}}",
               "host": ["{{baseUrl}}"],
@@ -55,11 +71,16 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" }
+              { "key": "Content-Type", "value": "application/json" },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"eventId\": \"00000000-0000-0000-0000-000000000000\",\n  \"items\": [\n    {\n      \"ticketTypeId\": \"00000000-0000-0000-0000-000000000000\",\n      \"quantity\": 1\n    }\n  ]\n}"
+              "raw": "{\n  \"eventId\": \"00000000-0000-0000-0000-000000000000\",\n  \"items\": [\n    {\n      \"ticketTypeId\": \"00000000-0000-0000-0000-000000000000\",\n      \"quantity\": 1,\n      \"unitPrice\": 2500\n    }\n  ]\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/orders",
@@ -72,10 +93,43 @@
           "name": "Cancel order",
           "request": {
             "method": "DELETE",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/api/orders/{{orderId}}",
               "host": ["{{baseUrl}}"],
               "path": ["api", "orders", "{{orderId}}"]
+            }
+          }
+        },
+        {
+          "name": "Order stats (organizer)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "{{userRole}}",
+                "description": "organizer or admin"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/stats?eventId={{eventId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "stats"],
+              "query": [
+                { "key": "eventId", "value": "{{eventId}}" }
+              ]
             }
           }
         }
