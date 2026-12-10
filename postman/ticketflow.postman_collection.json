@@ -1,0 +1,141 @@
+{
+  "info": {
+    "name": "TicketFlow",
+    "_postman_id": "b7d8d7f0-5f5a-4e2f-9e5a-4a4d0f0f0001",
+    "description": "TicketFlow API collection. Use with the Traefik gateway (http://localhost) or direct service ports. /api/tickets requires X-User-Id (forwarded by Traefik after JWT auth in the full stack).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost" },
+    { "key": "ordersDirectUrl", "value": "http://localhost:8081" },
+    { "key": "ticketsDirectUrl", "value": "http://localhost:8082" },
+    { "key": "userId", "value": "00000000-0000-0000-0000-000000000001" },
+    { "key": "ticketCode", "value": "REPLACE_WITH_TICKET_CODE" },
+    { "key": "orderId", "value": "REPLACE_WITH_ORDER_ID" }
+  ],
+  "item": [
+    {
+      "name": "Orders",
+      "item": [
+        {
+          "name": "Health (direct)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{ordersDirectUrl}}/health",
+              "host": ["{{ordersDirectUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "List orders",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            }
+          }
+        },
+        {
+          "name": "Get order by id",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "{{orderId}}"]
+            }
+          }
+        },
+        {
+          "name": "Create order",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"00000000-0000-0000-0000-000000000000\",\n  \"items\": [\n    {\n      \"ticketTypeId\": \"00000000-0000-0000-0000-000000000000\",\n      \"quantity\": 1\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            }
+          }
+        },
+        {
+          "name": "Cancel order",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "{{orderId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tickets",
+      "item": [
+        {
+          "name": "Health (direct)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{ticketsDirectUrl}}/health",
+              "host": ["{{ticketsDirectUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "List my tickets",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/tickets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tickets"]
+            }
+          }
+        },
+        {
+          "name": "Get ticket by code",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/tickets/{{ticketCode}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tickets", "{{ticketCode}}"]
+            }
+          }
+        },
+        {
+          "name": "Validate ticket (entrance)",
+          "request": {
+            "method": "PATCH",
+            "url": {
+              "raw": "{{baseUrl}}/api/tickets/{{ticketCode}}/validate",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "tickets", "{{ticketCode}}", "validate"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
