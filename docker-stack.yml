@@ -407,10 +407,54 @@ services:
         - "traefik.http.routers.notifications.service=notifications"
         - "traefik.http.routers.notifications.middlewares=auth@swarm"
 
+  # Single Swagger UI for the whole platform at /api/docs.
+  # Each service still serves its raw OpenAPI spec; this page loads them all.
+  docs:
+    image: nginx:1.27-alpine
+    networks:
+      - ticketflow
+    configs:
+      - source: docs_nginx
+        target: /etc/nginx/conf.d/default.conf
+      - source: docs_index
+        target: /usr/share/nginx/html/index.html
+      - source: docs_events
+        target: /usr/share/nginx/html/events.yaml
+      - source: docs_orders
+        target: /usr/share/nginx/html/orders.yaml
+      - source: docs_tickets
+        target: /usr/share/nginx/html/tickets.yaml
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.services.docs.loadbalancer.server.port=80"
+        - "traefik.http.routers.docs.rule=PathPrefix(`/api/docs`)"
+        - "traefik.http.routers.docs.entrypoints=web"
+        - "traefik.http.routers.docs.service=docs"
+        - "traefik.http.routers.docs.middlewares=docs-strip@swarm"
+        - "traefik.http.middlewares.docs-strip.stripprefix.prefixes=/api/docs"
+
 networks:
   ticketflow:
     driver: overlay
     attachable: true
+
+configs:
+  docs_nginx:
+    file: ./docs/swagger/nginx.conf
+  docs_index:
+    file: ./docs/swagger/index.html
+  docs_events:
+    file: ./services/events/swagger.yaml
+  docs_orders:
+    file: ./services/orders/docs/swagger.yaml
+  docs_tickets:
+    file: ./services/tickets/docs/swagger.yaml
 
 volumes:
   rabbitmq_data:

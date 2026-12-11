@@ -57,6 +57,32 @@ docker compose ps        # all services should be "healthy"
 
 The app is available at **http://localhost**.
 
+`docker compose up` also runs three one-shot seed containers (`events-seed`, `orders-seed`, `tickets-seed`). They exit with code 0 and are safe to run again; see [Demo data](#demo-data).
+
+### Demo data
+
+The Events, Orders and Tickets databases share the same fixed UUIDs, so demo orders and tickets point at events that really exist:
+
+| Entity | Id |
+| --- | --- |
+| Organizer | `33333333-3333-4333-8333-333333333333` |
+| Event 1 — Jazz Night (music) | `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa` |
+| Event 2 — Comedy Gala (comedy) | `cccccccc-cccc-cccc-cccc-cccccccccccc` |
+| Customer user | `00000000-0000-0000-0000-000000000001` |
+| Confirmed order (with tickets) | `0a000000-0000-4000-8000-000000000002` |
+| Seeded ticket code | `TF-DEMO-0001` |
+
+The seeds live in `services/<service>/scripts/seed.sql` and use `ON CONFLICT DO NOTHING`, so they can be applied again without duplicating rows. The Postman `local` environment already uses the seeded event id.
+
+> Ticket types are not owned by the Events service yet (RF07), so the `ticketTypeId` values in Orders/Tickets are placeholders.
+
+To rebuild the databases from scratch (deletes all data):
+
+```bash
+docker compose down -v
+docker compose up -d --build
+```
+
 ## Deploy on Docker Swarm
 
 ```bash
@@ -101,15 +127,13 @@ The orders image is a multi-stage build: it compiles a static Go binary with `go
 | What | URL |
 | --- | --- |
 | API (gateway) | http://localhost/api/... |
-| Swagger — users | http://localhost/api/users/docs |
-| Swagger — events | http://localhost/api/events/docs |
-| Swagger — orders | http://localhost/api/orders/docs |
-| Swagger — tickets | http://localhost/api/tickets/docs |
-| Swagger — payments | http://localhost/api/payments/docs |
-| Swagger — notifications | http://localhost/api/notifications/docs |
+| Swagger — all services | http://localhost/api/docs |
 | GraphQL (events) | http://localhost/api/events/graphql |
 | Traefik dashboard | http://localhost:8080 |
 | RabbitMQ management | http://localhost:15672 (guest / guest) |
+
+Everything docs-related is under `/api/docs`: the Swagger UI plus the raw OpenAPI specs
+`/api/docs/events.yaml`, `/api/docs/orders.yaml` and `/api/docs/tickets.yaml`.
 
 ## Try it
 
@@ -132,8 +156,8 @@ curl http://localhost/api/events -H "Authorization: Bearer $TOKEN"
 
 1. Import `postman/ticketflow.postman_collection.json`.
 2. Import an environment from `postman/environments/` (`local` or `swarm`) and select it.
-3. Run **Users → Login** first; the token is saved to `{{token}}` automatically.
-4. To see the whole purchase flow, run the **Flows** folder with the Collection Runner.
+3. The `local` environment is pre-filled with the seeded demo ids, so the collection works right after `docker compose up`.
+4. The collection covers every implemented endpoint, organised by service: **Events** (events, venues, docs), **Orders** and **Tickets**. Identity headers (`X-User-Id` / `X-User-Role`) are sent directly because the local compose file has no Users service yet.
 
 ## Demo: scaling and fault tolerance
 

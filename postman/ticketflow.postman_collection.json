@@ -2,22 +2,347 @@
   "info": {
     "name": "TicketFlow",
     "_postman_id": "b7d8d7f0-5f5a-4e2f-9e5a-4a4d0f0f0001",
-    "description": "TicketFlow API collection. Use with the Traefik gateway (http://localhost) or direct service ports. /api/orders and /api/tickets require X-User-Id (forwarded by Traefik after JWT auth in the full stack); order stats also needs X-User-Role: organizer.",
+    "description": "TicketFlow API collection. Use with the Traefik gateway (http://localhost) or the direct service ports.\n\nThe universal Swagger UI is at http://localhost/api/docs and includes every implemented service.\n\nIdentity: in the full stack Traefik validates the JWT with users forwardAuth and sets X-User-Id / X-User-Role. Locally those headers are sent directly by the collection.\n\nSeeded ids (see README → Demo data): customer userId, organizerId (owner of the seeded events), venueId, eventId and ticketTypeId are pre-filled, so most requests work right after `docker compose up`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     { "key": "baseUrl", "value": "http://localhost" },
+    { "key": "eventsDirectUrl", "value": "http://localhost:3002" },
     { "key": "ordersDirectUrl", "value": "http://localhost:8081" },
     { "key": "ticketsDirectUrl", "value": "http://localhost:8082" },
     { "key": "userId", "value": "00000000-0000-0000-0000-000000000001" },
+    { "key": "organizerId", "value": "33333333-3333-4333-8333-333333333333" },
+    { "key": "adminId", "value": "44444444-4444-4444-8444-444444444444" },
     { "key": "userRole", "value": "organizer" },
-    { "key": "eventId", "value": "REPLACE_WITH_EVENT_ID" },
-    { "key": "ticketCode", "value": "REPLACE_WITH_TICKET_CODE" },
-    { "key": "orderId", "value": "REPLACE_WITH_ORDER_ID" }
+    { "key": "eventId", "value": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" },
+    { "key": "venueId", "value": "11111111-1111-4111-8111-111111111111" },
+    { "key": "ticketTypeId", "value": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" },
+    { "key": "orderId", "value": "0a000000-0000-4000-8000-000000000002" },
+    { "key": "ticketCode", "value": "TF-DEMO-0001" },
+    { "key": "availabilityDate", "value": "2027-01-01" }
   ],
   "item": [
     {
+      "name": "Docs",
+      "description": "One Swagger UI for the whole platform, plus the raw OpenAPI spec of each service.",
+      "item": [
+        {
+          "name": "Swagger UI (all services)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/docs",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "docs"]
+            }
+          }
+        },
+        {
+          "name": "Events OpenAPI (YAML)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/docs/events.yaml",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "docs", "events.yaml"]
+            }
+          }
+        },
+        {
+          "name": "Orders OpenAPI (YAML)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/docs/orders.yaml",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "docs", "orders.yaml"]
+            }
+          }
+        },
+        {
+          "name": "Tickets OpenAPI (YAML)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/docs/tickets.yaml",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "docs", "tickets.yaml"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Events",
+      "description": "Events service: events catalogue and venues. Public reads need no identity; writes need X-User-Id / X-User-Role.",
+      "item": [
+        {
+          "name": "Health (direct)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{eventsDirectUrl}}/health",
+              "host": ["{{eventsDirectUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "OpenAPI JSON",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/events/docs.json",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "docs.json"]
+            }
+          }
+        },
+        {
+          "name": "List events",
+          "request": {
+            "method": "GET",
+            "description": "Search events. All filters are optional; only published/finished events are public.",
+            "url": {
+              "raw": "{{baseUrl}}/api/events?limit=20&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events"],
+              "query": [
+                { "key": "q", "value": "jazz", "disabled": true },
+                { "key": "city", "value": "Lisboa", "disabled": true },
+                { "key": "category", "value": "music", "disabled": true },
+                { "key": "venueId", "value": "{{venueId}}", "disabled": true },
+                { "key": "status", "value": "published", "disabled": true },
+                { "key": "from", "value": "2026-12-01T00:00:00Z", "disabled": true },
+                { "key": "to", "value": "2027-12-31T23:59:59Z", "disabled": true },
+                { "key": "limit", "value": "20" },
+                { "key": "offset", "value": "0" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get event by id",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/events/{{eventId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "{{eventId}}"]
+            }
+          }
+        },
+        {
+          "name": "Create event",
+          "request": {
+            "method": "POST",
+            "description": "Only organizers and admins can create events. The caller becomes the organizer. Dates must be ISO 8601 with a timezone and in the future.",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              {
+                "key": "X-User-Id",
+                "value": "{{organizerId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "organizer",
+                "description": "organizer or admin"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"venueId\": \"{{venueId}}\",\n  \"title\": \"Postman Demo Concert\",\n  \"description\": \"A demo event created from the Postman collection.\",\n  \"category\": \"music\",\n  \"startsAt\": \"2027-06-01T21:00:00Z\",\n  \"endsAt\": \"2027-06-01T23:00:00Z\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events"]
+            }
+          }
+        },
+        {
+          "name": "Update event",
+          "request": {
+            "method": "PATCH",
+            "description": "Only the event's organizer (or an admin) can change it. A partial body with at least one field is required; status accepts published (draft → published) or cancelled (published → cancelled).",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              {
+                "key": "X-User-Id",
+                "value": "{{organizerId}}",
+                "description": "Owner of the seeded events"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "organizer",
+                "description": "organizer or admin"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Jazz Night description updated from Postman.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/events/{{eventId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "{{eventId}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete event",
+          "request": {
+            "method": "DELETE",
+            "description": "Only drafts can be deleted; published events must be cancelled instead (409 EVENT_NOT_DRAFT). Create an event first and use its id to try this.",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{organizerId}}",
+                "description": "Owner of the seeded events"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "organizer",
+                "description": "organizer or admin"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/{{eventId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "{{eventId}}"]
+            }
+          }
+        },
+        {
+          "name": "List venues",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/events/venues?limit=20&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "venues"],
+              "query": [
+                { "key": "city", "value": "Lisboa", "disabled": true },
+                { "key": "limit", "value": "20" },
+                { "key": "offset", "value": "0" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get venue by id",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/events/venues/{{venueId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "venues", "{{venueId}}"]
+            }
+          }
+        },
+        {
+          "name": "Create venue",
+          "request": {
+            "method": "POST",
+            "description": "Only admins can manage venues.",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              {
+                "key": "X-User-Id",
+                "value": "{{adminId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "admin",
+                "description": "admin only"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Demo Venue\",\n  \"address\": \"Rua da Demo 1\",\n  \"city\": \"Lisboa\",\n  \"capacity\": 500\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/events/venues",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "venues"]
+            }
+          }
+        },
+        {
+          "name": "Update venue",
+          "request": {
+            "method": "PATCH",
+            "description": "Only admins can manage venues. A partial body with at least one field is required.",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              {
+                "key": "X-User-Id",
+                "value": "{{adminId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "admin",
+                "description": "admin only"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"capacity\": 4100\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/events/venues/{{venueId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "venues", "{{venueId}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete venue",
+          "request": {
+            "method": "DELETE",
+            "description": "Only admins can delete venues, and a venue used by any event returns 409 VENUE_IN_USE.",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{adminId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "admin",
+                "description": "admin only"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/venues/{{venueId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "venues", "{{venueId}}"]
+            }
+          }
+        },
+        {
+          "name": "Check venue availability",
+          "request": {
+            "method": "GET",
+            "description": "Tells whether the venue is free on a day (YYYY-MM-DD). One active event per venue per day.",
+            "url": {
+              "raw": "{{baseUrl}}/api/events/venues/{{venueId}}/availability?date={{availabilityDate}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "events", "venues", "{{venueId}}", "availability"],
+              "query": [
+                { "key": "date", "value": "{{availabilityDate}}" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Orders",
+      "description": "Orders service. Every endpoint needs the identity forwarded by the gateway; stats also needs an organizer/admin role.",
       "item": [
         {
           "name": "Health (direct)",
@@ -34,6 +359,7 @@
           "name": "List my orders",
           "request": {
             "method": "GET",
+            "description": "Lists the caller's orders. Optional status filter: pending, confirmed, cancelled or expired.",
             "header": [
               {
                 "key": "X-User-Id",
@@ -44,7 +370,10 @@
             "url": {
               "raw": "{{baseUrl}}/api/orders",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "orders"]
+              "path": ["api", "orders"],
+              "query": [
+                { "key": "status", "value": "pending", "disabled": true }
+              ]
             }
           }
         },
@@ -70,6 +399,7 @@
           "name": "Create order",
           "request": {
             "method": "POST",
+            "description": "Creates a pending order that expires in 10 minutes. unitPrice is temporary until Orders calls Events for the ticket type price.",
             "header": [
               { "key": "Content-Type", "value": "application/json" },
               {
@@ -80,7 +410,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"eventId\": \"00000000-0000-0000-0000-000000000000\",\n  \"items\": [\n    {\n      \"ticketTypeId\": \"00000000-0000-0000-0000-000000000000\",\n      \"quantity\": 1,\n      \"unitPrice\": 2500\n    }\n  ]\n}"
+              "raw": "{\n  \"eventId\": \"{{eventId}}\",\n  \"items\": [\n    {\n      \"ticketTypeId\": \"{{ticketTypeId}}\",\n      \"quantity\": 1,\n      \"unitPrice\": 2500\n    }\n  ]\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/orders",
@@ -93,6 +423,7 @@
           "name": "Cancel order",
           "request": {
             "method": "DELETE",
+            "description": "Only pending orders can be cancelled; other statuses return 409.",
             "header": [
               {
                 "key": "X-User-Id",
@@ -111,10 +442,11 @@
           "name": "Order stats (organizer)",
           "request": {
             "method": "GET",
+            "description": "Sales per status for one event. Requires the organizer or admin role.",
             "header": [
               {
                 "key": "X-User-Id",
-                "value": "{{userId}}",
+                "value": "{{organizerId}}",
                 "description": "Set by Traefik forwardAuth in the full stack"
               },
               {
@@ -137,6 +469,7 @@
     },
     {
       "name": "Tickets",
+      "description": "Tickets service. Listing needs the caller identity; reading and validating by code are public.",
       "item": [
         {
           "name": "Health (direct)",
@@ -182,6 +515,7 @@
           "name": "Validate ticket (entrance)",
           "request": {
             "method": "PATCH",
+            "description": "Marks a valid ticket as used. A ticket can only be validated once; repeat calls return 409 TICKET_ALREADY_USED.",
             "url": {
               "raw": "{{baseUrl}}/api/tickets/{{ticketCode}}/validate",
               "host": ["{{baseUrl}}"],
