@@ -177,8 +177,26 @@ services:
       replicas: 1
 
   # ---------------------------------------------------------------------------
-  # Tickets migrations (one-shot on deploy; retries until the DB is ready)
+  # Database migrations (one-shot on deploy; retry until the DB is ready)
   # ---------------------------------------------------------------------------
+  orders-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable"
+      - "up"
+    volumes:
+      - ./services/orders/migrations:/migrations:ro
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 20
+        window: 120s
+
   tickets-migrate:
     image: migrate/migrate:v4.18.1
     command:
