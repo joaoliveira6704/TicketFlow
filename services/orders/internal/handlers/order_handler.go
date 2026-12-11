@@ -1,10 +1,15 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/middlewares"
+	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/models"
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/services"
 )
 
@@ -17,36 +22,121 @@ func NewOrderHandler(s *services.OrderService) *OrderHandler {
 }
 
 func (h *OrderHandler) List(c *gin.Context) {
-	orders, err := h.service.List(c.Request.Context())
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL", "message": err.Error()}})
+	status := models.OrderStatus(c.Query("status"))
+	if status != "" && !models.IsValidOrderStatus(status) {
+		writeError(c, http.StatusBadRequest, "VALIDATION", "Invalid order status")
 		return
 	}
+
+	orders, err := h.service.List(c.Request.Context(), c.GetString(middlewares.UserIDKey), status)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "INTERNAL", "Internal server error")
+		return
+	}
+
 	c.JSON(http.StatusOK, orders)
 }
 
 func (h *OrderHandler) Get(c *gin.Context) {
-	order, err := h.service.GetByID(c.Request.Context(), c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND", "message": "Order not found"}})
+	var uri OrderURI
+	if err := c.ShouldBindUri(&uri); err != nil {
+		writeError(c, http.StatusBadRequest, "VALIDATION", "Invalid order id")
 		return
 	}
+
+	order, err := h.service.GetByID(c.Request.Context(), uri.ID, c.GetString(middlewares.UserIDKey))
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+
 	c.JSON(http.StatusOK, order)
 }
 
 func (h *OrderHandler) Create(c *gin.Context) {
 	var req CreateOrderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "VALIDATION", "message": err.Error()}})
+		writeError(c, http.StatusBadRequest, "VALIDATION", err.Error())
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"message": "not implemented yet"})
-}
 
-func (h *OrderHandler) Update(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"message": "not implemented yet"})
+	input := services.CreateInput{EventID: req.EventID, Items: make([]services.CreateItemInput, 0, len(req.Items))}
+	for _, item := range req.Items {
+		input.Items = append(input.Items, services.CreateItemInput{
+			TicketTypeID: item.TicketTypeID,
+			Quantity:     item.Quantity,
+			UnitPrice:    item.UnitPrice,
+		})
+	}
+
+	order, err := h.service.Create(
+		c.Request.Context(),
+		c.GetString(middlewares.UserIDKey),
+		input,
+		time.Now().UTC(),
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+
+	c.Header("Location", "/api/orders/"+order.ID)
+	c.JSON(http.StatusCreated, order)
 }
 
 func (h *OrderHandler) Cancel(c *gin.Context) {
+	var uri OrderURI
+	if err := c.ShouldBindUri(&uri); err != nil {
+		writeError(c, http.StatusBadRequest, "VALIDATION", "Invalid order id")
+		return
+	}
+
+	err := h.service.Cancel(c.Request.Context(), uri.ID, c.GetString(middlewares.UserIDKey))
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+
 	c.Status(http.StatusNoContent)
+}
+
+func (h *OrderHandler) Stats(c *gin.Context) {
+	role := strings.ToLower(c.GetString(middlewares.UserRoleKey))
+	if role != "organizer" && role != "admin" {
+		writeError(c, http.StatusForbidden, "FORBIDDEN", "Only organizers can see sales stats")
+		return
+	}
+
+	var query StatsQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		writeError(c, http.StatusBadRequest, "VALIDATION", "eventId is required and must be a UUID")
+		return
+	}
+
+	stats, err := h.service.Stats(c.Request.Context(), query.EventID)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "INTERNAL", "Internal server error")
+		return
+	}
+
+	c.JSON(http.StatusOK, stats)
+}
+
+func writeServiceError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, models.ErrValidation):
+		writeError(c, http.StatusBadRequest, "VALIDATION", "Invalid order")
+	case errors.Is(err, models.ErrDuplicateItem):
+		writeError(c, http.StatusBadRequest, "DUPLICATE_ITEM", "Each ticket type may appear only once")
+	case errors.Is(err, models.ErrNotFound):
+		writeError(c, http.StatusNotFound, "NOT_FOUND", "Order not found")
+	case errors.Is(err, models.ErrConflict):
+		writeError(c, http.StatusConflict, "CONFLICT", "Only pending orders can be cancelled")
+	default:
+		writeError(c, http.StatusInternalServerError, "INTERNAL", "Internal server error")
+	}
+}
+
+func writeError(c *gin.Context, status int, code, message string) {
+	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
 }

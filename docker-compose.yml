@@ -1,4 +1,25 @@
 services:
+  # Local dev gateway. Only services that are currently buildable are routed
+  # here (orders, tickets); the full routing table lives in docker-stack.yml.
+  # forwardAuth is not configured locally because the Users service is not
+  # part of this compose file yet.
+  traefik:
+    image: traefik:v3.8.1
+    container_name: traefik
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--api.dashboard=true"
+      - "--api.insecure=true"
+      - "--ping=true"
+    ports:
+      - "80:80"
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+
   orders-db:
     image: postgres:17-alpine
     container_name: orders-db
@@ -16,6 +37,19 @@ services:
       timeout: 3s
       retries: 10
 
+  orders-migrate:
+    image: migrate/migrate:v4.18.1
+    container_name: orders-migrate
+    volumes:
+      - ./services/orders/migrations:/migrations:ro
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable"
+      - "up"
+    depends_on:
+      orders-db:
+        condition: service_healthy
+
   orders:
     build: ./services/orders
     image: ticketflow/orders:latest
@@ -28,7 +62,66 @@ services:
     depends_on:
       orders-db:
         condition: service_healthy
+      orders-migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.orders.rule=PathPrefix(`/api/orders`)"
+      - "traefik.http.routers.orders.entrypoints=web"
+      - "traefik.http.services.orders.loadbalancer.server.port=8080"
+
+  tickets-db:
+    image: postgres:17-alpine
+    container_name: tickets-db
+    environment:
+      POSTGRES_DB: tickets
+      POSTGRES_USER: ticketflow
+      POSTGRES_PASSWORD: ticketflow
+    volumes:
+      - tickets_db_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketflow -d tickets"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  tickets-migrate:
+    image: migrate/migrate:v4.18.1
+    container_name: tickets-migrate
+    volumes:
+      - ./services/tickets/migrations:/migrations:ro
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://ticketflow:ticketflow@tickets-db:5432/tickets?sslmode=disable"
+      - "up"
+    depends_on:
+      tickets-db:
+        condition: service_healthy
+
+  tickets:
+    build: ./services/tickets
+    image: ticketflow/tickets:latest
+    container_name: tickets
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://ticketflow:ticketflow@tickets-db:5432/tickets?sslmode=disable
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    ports:
+      - "8082:8080"
+    depends_on:
+      tickets-db:
+        condition: service_healthy
+      tickets-migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.tickets.rule=PathPrefix(`/api/tickets`)"
+      - "traefik.http.routers.tickets.entrypoints=web"
+      - "traefik.http.services.tickets.loadbalancer.server.port=8080"
 
   events-db:
     image: postgres:17-alpine
@@ -65,3 +158,4 @@ services:
 volumes:
   orders_db_data:
   events_db_data:
+  tickets_db_data:

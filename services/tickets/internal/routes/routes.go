@@ -1,0 +1,22 @@
+package routes
+
+import (
+	"github.com/gin-gonic/gin"
+
+	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/handlers"
+)
+
+func Register(r *gin.Engine, h *handlers.TicketHandler) {
+	// outside /api: used by Docker/Swarm health checks
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "ok"})
+	})
+
+	api := r.Group("/api")           // /api
+	tickets := api.Group("/tickets") // /api/tickets
+	{
+		tickets.GET("", h.ListMine)                  // GET   /api/tickets (my tickets)
+		tickets.GET("/:code", h.GetByCode)           // GET   /api/tickets/{code}
+		tickets.PATCH("/:code/validate", h.Validate) // PATCH /api/tickets/{code}/validate
+	}
+}

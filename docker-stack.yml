@@ -1,0 +1,422 @@
+# Docker Swarm stack for TicketFlow.
+#
+# Traefik is the single entry point: clients call http://<host>/api/<service>/...
+# and Traefik routes by path prefix, checks the JWT through the Users
+# service (forwardAuth) and load-balances over all replicas of a service.
+# Scaling a service needs no config change: Traefik discovers the replicas
+# from the Swarm labels below.
+#
+# Build the images on the manager node before deploying (see README):
+#   for s in users events orders tickets payments notifications; do
+#     docker build -t ticketflow/$s:latest services/$s
+#   done
+#   docker stack deploy -c docker-stack.yml ticketflow
+
+services:
+  # ---------------------------------------------------------------------------
+  # API gateway
+  # ---------------------------------------------------------------------------
+  traefik:
+    image: traefik:v3.8.1
+    command:
+      - "--providers.swarm=true"
+      - "--providers.swarm.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--api.dashboard=true"
+      - "--api.insecure=true"
+      - "--ping=true"
+      - "--log.level=INFO"
+      - "--accesslog=true"
+    ports:
+      - "80:80"       # API (single entry point)
+      - "8080:8080"   # dashboard + health (ping)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - ticketflow
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      placement:
+        constraints:
+          - node.role == manager
+
+  # ---------------------------------------------------------------------------
+  # Broker
+  # ---------------------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    ports:
+      - "15672:15672" # management UI
+    networks:
+      - ticketflow
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+
+  # ---------------------------------------------------------------------------
+  # Databases (one per service, never shared)
+  # ---------------------------------------------------------------------------
+  users-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: users
+      POSTGRES_USER: ticketflow
+      POSTGRES_PASSWORD: ticketflow
+    volumes:
+      - users_db_data:/var/lib/postgresql/data
+    networks:
+      - ticketflow
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketflow -d users"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      replicas: 1
+
+  events-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: events
+      POSTGRES_USER: ticketflow
+      POSTGRES_PASSWORD: ticketflow
+    volumes:
+      - events_db_data:/var/lib/postgresql/data
+    networks:
+      - ticketflow
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketflow -d events"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      replicas: 1
+
+  orders-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: ticketflow
+      POSTGRES_PASSWORD: ticketflow
+    volumes:
+      - orders_db_data:/var/lib/postgresql/data
+    networks:
+      - ticketflow
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketflow -d orders"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      replicas: 1
+
+  tickets-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: tickets
+      POSTGRES_USER: ticketflow
+      POSTGRES_PASSWORD: ticketflow
+    volumes:
+      - tickets_db_data:/var/lib/postgresql/data
+    networks:
+      - ticketflow
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketflow -d tickets"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      replicas: 1
+
+  payments-db:
+    image: mongo:7
+    volumes:
+      - payments_db_data:/data/db
+    networks:
+      - ticketflow
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      replicas: 1
+
+  notifications-db:
+    image: mongo:7
+    volumes:
+      - notifications_db_data:/data/db
+    networks:
+      - ticketflow
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      replicas: 1
+
+  # ---------------------------------------------------------------------------
+  # Database migrations (one-shot on deploy; retry until the DB is ready)
+  # ---------------------------------------------------------------------------
+  orders-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable"
+      - "up"
+    volumes:
+      - ./services/orders/migrations:/migrations:ro
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 20
+        window: 120s
+
+  tickets-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://ticketflow:ticketflow@tickets-db:5432/tickets?sslmode=disable"
+      - "up"
+    volumes:
+      - ./services/tickets/migrations:/migrations:ro
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 20
+        window: 120s
+
+  # ---------------------------------------------------------------------------
+  # Application services
+  # ---------------------------------------------------------------------------
+
+  # users: public auth endpoints + protected profile endpoints.
+  # The "auth@swarm" middleware (defined below) is the forwardAuth check used
+  # by every protected router.
+  users:
+    image: ticketflow/users:latest
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://ticketflow:ticketflow@users-db:5432/users?sslmode=disable
+      JWT_SECRET: change-me
+      LOG_LEVEL: info
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        # JWT check: gateway calls Users and forwards the identity headers.
+        - "traefik.http.middlewares.auth.forwardauth.address=http://users:3000/api/users/auth/verify"
+        - "traefik.http.middlewares.auth.forwardauth.authresponseheaders=X-User-Id,X-User-Role"
+        - "traefik.http.middlewares.auth.forwardauth.trustforwardheader=true"
+        # service
+        - "traefik.http.services.users.loadbalancer.server.port=3000"
+        # public: login/register/verify
+        - "traefik.http.routers.users-auth.rule=PathPrefix(`/api/users/auth`)"
+        - "traefik.http.routers.users-auth.entrypoints=web"
+        - "traefik.http.routers.users-auth.service=users"
+        - "traefik.http.routers.users-auth.priority=100"
+        # public: Swagger UI
+        - "traefik.http.routers.users-docs.rule=PathPrefix(`/api/users/docs`)"
+        - "traefik.http.routers.users-docs.entrypoints=web"
+        - "traefik.http.routers.users-docs.service=users"
+        - "traefik.http.routers.users-docs.priority=100"
+        # protected: everything else under /api/users
+        - "traefik.http.routers.users.rule=PathPrefix(`/api/users`)"
+        - "traefik.http.routers.users.entrypoints=web"
+        - "traefik.http.routers.users.service=users"
+        - "traefik.http.routers.users.middlewares=auth@swarm"
+
+  # events: REST + GraphQL (/api/events/graphql), protected.
+  events:
+    image: ticketflow/events:latest
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://ticketflow:ticketflow@events-db:5432/events?sslmode=disable
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      JWT_SECRET: change-me
+      LOG_LEVEL: info
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.services.events.loadbalancer.server.port=3000"
+        - "traefik.http.routers.events-docs.rule=PathPrefix(`/api/events/docs`)"
+        - "traefik.http.routers.events-docs.entrypoints=web"
+        - "traefik.http.routers.events-docs.service=events"
+        - "traefik.http.routers.events-docs.priority=100"
+        - "traefik.http.routers.events.rule=PathPrefix(`/api/events`)"
+        - "traefik.http.routers.events.entrypoints=web"
+        - "traefik.http.routers.events.service=events"
+        - "traefik.http.routers.events.middlewares=auth@swarm"
+
+  # orders: REST, protected.
+  orders:
+    image: ticketflow/orders:latest
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      JWT_SECRET: change-me
+      LOG_LEVEL: info
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.services.orders.loadbalancer.server.port=8080"
+        - "traefik.http.routers.orders-docs.rule=PathPrefix(`/api/orders/docs`)"
+        - "traefik.http.routers.orders-docs.entrypoints=web"
+        - "traefik.http.routers.orders-docs.service=orders"
+        - "traefik.http.routers.orders-docs.priority=100"
+        - "traefik.http.routers.orders.rule=PathPrefix(`/api/orders`)"
+        - "traefik.http.routers.orders.entrypoints=web"
+        - "traefik.http.routers.orders.service=orders"
+        - "traefik.http.routers.orders.middlewares=auth@swarm"
+
+  # tickets: REST, protected. Entrance validation is still authenticated so
+  # only organizers/staff can validate.
+  tickets:
+    image: ticketflow/tickets:latest
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://ticketflow:ticketflow@tickets-db:5432/tickets?sslmode=disable
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      JWT_SECRET: change-me
+      LOG_LEVEL: info
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.services.tickets.loadbalancer.server.port=8080"
+        - "traefik.http.routers.tickets-docs.rule=PathPrefix(`/api/tickets/docs`)"
+        - "traefik.http.routers.tickets-docs.entrypoints=web"
+        - "traefik.http.routers.tickets-docs.service=tickets"
+        - "traefik.http.routers.tickets-docs.priority=100"
+        - "traefik.http.routers.tickets.rule=PathPrefix(`/api/tickets`)"
+        - "traefik.http.routers.tickets.entrypoints=web"
+        - "traefik.http.routers.tickets.service=tickets"
+        - "traefik.http.routers.tickets.middlewares=auth@swarm"
+
+  # payments: REST, protected.
+  payments:
+    image: ticketflow/payments:latest
+    environment:
+      PORT: "3000"
+      MONGO_URL: mongodb://payments-db:27017/payments
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      JWT_SECRET: change-me
+      LOG_LEVEL: info
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.services.payments.loadbalancer.server.port=3000"
+        - "traefik.http.routers.payments-docs.rule=PathPrefix(`/api/payments/docs`)"
+        - "traefik.http.routers.payments-docs.entrypoints=web"
+        - "traefik.http.routers.payments-docs.service=payments"
+        - "traefik.http.routers.payments-docs.priority=100"
+        - "traefik.http.routers.payments.rule=PathPrefix(`/api/payments`)"
+        - "traefik.http.routers.payments.entrypoints=web"
+        - "traefik.http.routers.payments.service=payments"
+        - "traefik.http.routers.payments.middlewares=auth@swarm"
+
+  # notifications: REST history + RabbitMQ consumer, protected.
+  notifications:
+    image: ticketflow/notifications:latest
+    environment:
+      PORT: "3000"
+      MONGO_URL: mongodb://notifications-db:27017/notifications
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      JWT_SECRET: change-me
+      LOG_LEVEL: info
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.services.notifications.loadbalancer.server.port=3000"
+        - "traefik.http.routers.notifications-docs.rule=PathPrefix(`/api/notifications/docs`)"
+        - "traefik.http.routers.notifications-docs.entrypoints=web"
+        - "traefik.http.routers.notifications-docs.service=notifications"
+        - "traefik.http.routers.notifications-docs.priority=100"
+        - "traefik.http.routers.notifications.rule=PathPrefix(`/api/notifications`)"
+        - "traefik.http.routers.notifications.entrypoints=web"
+        - "traefik.http.routers.notifications.service=notifications"
+        - "traefik.http.routers.notifications.middlewares=auth@swarm"
+
+networks:
+  ticketflow:
+    driver: overlay
+    attachable: true
+
+volumes:
+  rabbitmq_data:
+  users_db_data:
+  events_db_data:
+  orders_db_data:
+  tickets_db_data:
+  payments_db_data:
+  notifications_db_data:
