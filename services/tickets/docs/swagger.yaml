@@ -1,0 +1,193 @@
+# OpenAPI spec for the Tickets service, served at /api/tickets/docs.
+# Keep it in sync with internal/routes/routes.go and internal/models/ticket.go:
+# a new or changed endpoint must be updated here in the same commit.
+openapi: 3.0.3
+info:
+  title: TicketFlow Tickets API
+  version: 1.0.0
+  description: |
+    Digital tickets with a unique code (QR) and entrance validation.
+
+    **Who is calling.** The API Gateway (Traefik) validates the JWT and passes the caller in two headers:
+    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Until the gateway is in place,
+    send them yourself. Listing a customer's tickets needs `X-User-Id`; reading and validating by code are public.
+
+    **Errors** always have the same body: `{ "error": { "code": "NOT_FOUND", "message": "..." } }`.
+
+    **Ticket lifecycle:** `valid → used | cancelled`. A ticket can be validated only once.
+servers:
+  - url: /
+    description: This server (directly on port 8082, or through the gateway)
+tags:
+  - name: Tickets
+    description: Tickets issued after an order is confirmed.
+  - name: Health
+    description: Used by Docker / Swarm to check the service is alive.
+
+paths:
+  /api/tickets:
+    get:
+      tags: [Tickets]
+      summary: List the caller's tickets
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: The caller's tickets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Ticket'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/tickets/{code}:
+    get:
+      tags: [Tickets]
+      summary: Get a ticket by code
+      parameters:
+        - $ref: '#/components/parameters/TicketCode'
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/tickets/{code}/validate:
+    patch:
+      tags: [Tickets]
+      summary: Validate a ticket at the entrance
+      description: Marks a valid ticket as used. A ticket can be validated only once.
+      parameters:
+        - $ref: '#/components/parameters/TicketCode'
+      responses:
+        '200':
+          description: The ticket, now with status `used`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The ticket is not valid anymore
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+components:
+  parameters:
+    UserId:
+      name: X-User-Id
+      in: header
+      required: true
+      description: Caller id, set by Traefik forwardAuth
+      schema:
+        type: string
+        format: uuid
+    TicketCode:
+      name: code
+      in: path
+      required: true
+      description: Unique ticket code (the QR value)
+      schema:
+        type: string
+        example: TF-DEMO-0001
+
+  responses:
+    Unauthorized:
+      description: Missing X-User-Id
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Ticket not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    TicketStatus:
+      type: string
+      enum: [valid, used, cancelled]
+
+    Ticket:
+      type: object
+      required:
+        [id, code, orderId, userId, eventId, ticketTypeId, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          example: TF-DEMO-0001
+        orderId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        ticketTypeId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        usedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Only set after validation
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: NOT_FOUND
+            message:
+              type: string
+              example: Ticket not found
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok

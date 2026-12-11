@@ -1,8 +1,9 @@
--- Mock orders for local development and demos.
+-- Demo orders for local development and demos.
 -- Safe to re-run: every row has a fixed id, so inserts are skipped on conflict.
 -- Customer user: 00000000-0000-0000-0000-000000000001
--- Event 1: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
--- Event 2: cccccccc-cccc-cccc-cccc-cccccccccccc
+-- Event 1: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa (Jazz Night, seeded by Events)
+-- Event 2: cccccccc-cccc-cccc-cccc-cccccccccccc (Comedy Gala, seeded by Events)
+-- Ticket type ids are still placeholders: Events does not own ticket types yet (RF07).
 
 BEGIN;
 
