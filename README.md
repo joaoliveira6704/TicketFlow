@@ -133,7 +133,8 @@ The orders image is a multi-stage build: it compiles a static Go binary with `go
 | RabbitMQ management | http://localhost:15672 (guest / guest) |
 
 Everything docs-related is under `/api/docs`: the Swagger UI plus the raw OpenAPI specs
-`/api/docs/events.yaml`, `/api/docs/orders.yaml` and `/api/docs/tickets.yaml`.
+`/api/docs/events.yaml`, `/api/docs/orders.yaml`, `/api/docs/tickets.yaml` and `/api/docs/notifications.yaml`.
+Payments generates its spec at `/api/payments/docs.json`.
 
 ## Try it
 
@@ -157,7 +158,7 @@ curl http://localhost/api/events -H "Authorization: Bearer $TOKEN"
 1. Import `postman/ticketflow.postman_collection.json`.
 2. Import an environment from `postman/environments/` (`local` or `swarm`) and select it.
 3. The `local` environment is pre-filled with the seeded demo ids, so the collection works right after `docker compose up`.
-4. The collection covers every implemented endpoint, organised by service: **Events** (events, venues, docs), **Orders** and **Tickets**. Identity headers (`X-User-Id` / `X-User-Role`) are sent directly because the local compose file has no Users service yet.
+4. The collection covers every implemented endpoint, organised by service: **Events** (events, venues, docs), **Orders**, **Tickets**, **Payments** and **Notifications**. Identity headers (`X-User-Id` / `X-User-Role`) are sent directly because the local compose file has no Users service yet.
 
 ## Demo: scaling and fault tolerance
 
@@ -188,6 +189,8 @@ Each service reads its config from environment variables. See `services/<service
 | `DATABASE_URL` | users, events, orders, tickets | `postgres://user:pass@users-db:5432/users` |
 | `MONGO_URL` | payments, notifications | `mongodb://payments-db:27017/payments` |
 | `RABBITMQ_URL` | events, orders, tickets, payments, notifications | `amqp://guest:guest@rabbitmq:5672` |
+| `ORDERS_URL` | payments | `http://orders:8080` |
+| `PAYMENT_SUCCESS_RATE` | payments | `0.9` |
 | `JWT_SECRET` | all | `change-me` |
 | `LOG_LEVEL` | all | `info` |
 
