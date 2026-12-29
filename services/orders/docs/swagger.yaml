@@ -14,8 +14,12 @@ info:
 
     **Errors** always have the same body: `{ "error": { "code": "NOT_FOUND", "message": "..." } }`.
 
-    **Order lifecycle:** `pending → confirmed | cancelled | expired`. A pending order expires after 10 minutes;
+    **Order lifecycle:** `pending → confirmed | cancelled | expired`, and `confirmed → cancelled`. A pending order expires after 10 minutes;
     a background worker marks it `expired` and releases its seats.
+
+    **Payments** change the order through RabbitMQ, so it takes a moment: `payment.succeeded` confirms it and
+    `payment.failed` cancels it. If a payment arrives for an order that already expired or was cancelled,
+    Orders publishes `order.cancelled` so Payments refunds it.
 servers:
   - url: /
     description: This server (directly on port 8081, or through the gateway)
@@ -143,8 +147,10 @@ paths:
           $ref: '#/components/responses/NotFound'
     delete:
       tags: [Orders]
-      summary: Cancel a pending order
-      description: Only pending orders can be cancelled.
+      summary: Cancel an order
+      description: |
+        Pending and confirmed orders can be cancelled. A confirmed order was already paid,
+        so Payments refunds it a moment later.
       parameters:
         - $ref: '#/components/parameters/UserId'
         - $ref: '#/components/parameters/OrderId'
@@ -158,7 +164,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The order is not pending
+          description: The order is already cancelled or expired
           content:
             application/json:
               schema:

@@ -66,6 +66,14 @@ func (f *fakeStore) StatsByEvent(ctx context.Context, eventID string) (*models.E
 	return f.stats, nil
 }
 
+func (f *fakeStore) ConfirmPaid(ctx context.Context, messageID, orderID string) error { return nil }
+
+func (f *fakeStore) CancelUnpaid(ctx context.Context, messageID, orderID string) error { return nil }
+
+func (f *fakeStore) PublishPending(ctx context.Context, limit int, publish func(context.Context, models.Event) error) (int, error) {
+	return 0, nil
+}
+
 func TestCreateComputesTotalAndExpiry(t *testing.T) {
 	store := &fakeStore{}
 	service := NewOrderService(store)

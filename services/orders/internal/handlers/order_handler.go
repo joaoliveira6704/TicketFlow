@@ -131,7 +131,7 @@ func writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, models.ErrNotFound):
 		writeError(c, http.StatusNotFound, "NOT_FOUND", "Order not found")
 	case errors.Is(err, models.ErrConflict):
-		writeError(c, http.StatusConflict, "CONFLICT", "Only pending orders can be cancelled")
+		writeError(c, http.StatusConflict, "CONFLICT", "Only pending or confirmed orders can be cancelled")
 	default:
 		writeError(c, http.StatusInternalServerError, "INTERNAL", "Internal server error")
 	}

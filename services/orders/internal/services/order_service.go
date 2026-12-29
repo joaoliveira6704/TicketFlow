@@ -36,6 +36,9 @@ type OrderStore interface {
 	Cancel(ctx context.Context, id, userID string) error
 	ExpirePending(ctx context.Context) (int64, error)
 	StatsByEvent(ctx context.Context, eventID string) (*models.EventStats, error)
+	ConfirmPaid(ctx context.Context, messageID, orderID string) error
+	CancelUnpaid(ctx context.Context, messageID, orderID string) error
+	PublishPending(ctx context.Context, limit int, publish func(context.Context, models.Event) error) (int, error)
 }
 
 type OrderService struct {
@@ -108,6 +111,21 @@ func (s *OrderService) Cancel(ctx context.Context, id, userID string) error {
 
 func (s *OrderService) Stats(ctx context.Context, eventID string) (*models.EventStats, error) {
 	return s.store.StatsByEvent(ctx, eventID)
+}
+
+// ConfirmPaid applies payment.succeeded. messageID makes it safe to repeat.
+func (s *OrderService) ConfirmPaid(ctx context.Context, messageID, orderID string) error {
+	return s.store.ConfirmPaid(ctx, messageID, orderID)
+}
+
+// CancelUnpaid applies payment.failed. messageID makes it safe to repeat.
+func (s *OrderService) CancelUnpaid(ctx context.Context, messageID, orderID string) error {
+	return s.store.CancelUnpaid(ctx, messageID, orderID)
+}
+
+// PublishPending publishes the events saved with past order changes.
+func (s *OrderService) PublishPending(ctx context.Context, limit int, publish func(context.Context, models.Event) error) (int, error) {
+	return s.store.PublishPending(ctx, limit, publish)
 }
 
 // ExpireOnce runs a single expiry pass. It is exported so the worker loop and

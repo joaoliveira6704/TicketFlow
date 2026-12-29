@@ -75,7 +75,8 @@ func (m *OrderModel) FindByID(ctx context.Context, id string) (*Order, error) {
 }
 
 // Create inserts the order and its items in one transaction, so an order is
-// never persisted without the items that justify its total.
+// never persisted without the items that justify its total, nor without its
+// order.created event.
 func (m *OrderModel) Create(ctx context.Context, order *Order) (*Order, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
@@ -107,6 +108,10 @@ func (m *OrderModel) Create(ctx context.Context, order *Order) (*Order, error) {
 		}
 	}
 
+	if err := enqueue(ctx, tx, EventOrderCreated, order); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit transaction: %w", err)
 	}
@@ -114,42 +119,32 @@ func (m *OrderModel) Create(ctx context.Context, order *Order) (*Order, error) {
 	return order, nil
 }
 
-// Cancel changes a pending order of userID to cancelled. The status condition
-// makes the transition atomic, so two concurrent cancels cannot both win.
+// Cancel changes a pending or confirmed (paid) order of userID to cancelled and
+// saves the order.cancelled event, which makes Payments refund a paid one. The row lock means two concurrent cancels cannot both win.
 func (m *OrderModel) Cancel(ctx context.Context, id, userID string) error {
-	tag, err := m.pool.Exec(ctx, `
-		UPDATE orders
-		SET status = 'cancelled', updated_at = now()
-		WHERE id = $1::uuid AND user_id = $2::uuid AND status = 'pending'`,
-		id, userID,
-	)
+	tx, err := m.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("cancel order: %w", err)
+		return fmt.Errorf("begin transaction: %w", err)
 	}
-	if tag.RowsAffected() == 1 {
-		return nil
-	}
+	defer tx.Rollback(ctx)
 
-	// Nothing was updated: tell apart "not yours / does not exist" from
-	// "already confirmed, cancelled or expired".
-	var (
-		ownerID string
-		status  string
-	)
-	err = m.pool.QueryRow(ctx,
-		`SELECT user_id::text, status FROM orders WHERE id = $1::uuid`, id,
-	).Scan(&ownerID, &status)
+	order, err := lockOrder(ctx, tx, id)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("query order for cancel: %w", err)
+		return err
 	}
-	if ownerID != userID {
+	if order.UserID != userID {
 		return ErrNotFound
 	}
-
-	return ErrConflict
+	if order.Status != OrderPending && order.Status != OrderConfirmed {
+		return ErrConflict
+	}
+	if err := transition(ctx, tx, order, OrderCancelled, EventOrderCancelled); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	return nil
 }
 
 // ExpirePending marks every stale pending reservation as expired. The single
