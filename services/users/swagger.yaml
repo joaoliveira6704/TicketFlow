@@ -1,0 +1,480 @@
+openapi: 3.0.3
+info:
+  title: TicketFlow Users API
+  version: 1.0.0
+  description: |
+    Registration, login, JWT issuing and verification, profiles and roles.
+
+    **Authentication**
+    1. `POST /api/users/auth/login` returns a JWT (HS256, valid for 1 hour).
+    2. Send it on every request through the gateway: `Authorization: Bearer <token>`.
+    3. The gateway (Traefik `forwardAuth`) calls `GET /api/users/auth/verify`, which checks
+       the token and the user in the database, and copies `X-User-Id` / `X-User-Role`
+       onto the request it forwards. Clients never send those headers themselves.
+
+    Requests with no token go through as **anonymous** (no identity headers); each service
+    decides what anonymous callers may do. A bad or expired token, or a deactivated user, gets 401.
+
+    **Roles**: `customer` (default for every sign-up), `organizer`, `admin`.
+    Only an admin can change roles. Users are deactivated, never deleted.
+
+    **Demo accounts** (seeded, password `Password123!`):
+    `customer@ticketflow.dev`, `organizer@ticketflow.dev`, `admin@ticketflow.dev`.
+
+    **Errors** always use `{ "error": { "code", "message" } }`.
+servers:
+  - url: /
+tags:
+  - name: Auth
+    description: Public endpoints (no token checked by the gateway)
+  - name: Me
+    description: The logged-in user's own account
+  - name: Admin
+    description: User management (admin only)
+  - name: Health
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  /api/users/auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account
+      description: Always creates a `customer`. Sending `role` (or any other extra field) is a 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Account created
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: An account with this email already exists
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: { code: EMAIL_TAKEN, message: An account with this email already exists } }
+
+  /api/users/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and get a JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example: { email: admin@ticketflow.dev, password: Password123! }
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: Wrong email or password (same answer for both, so emails can't be discovered)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: { code: INVALID_CREDENTIALS, message: Email or password is incorrect } }
+        '403':
+          description: Correct password, but the account was deactivated by an admin
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: { code: ACCOUNT_DISABLED, message: This account has been deactivated } }
+
+  /api/users/auth/verify:
+    get:
+      tags: [Auth]
+      summary: Check a token (used by the gateway)
+      description: |
+        Called by Traefik `forwardAuth` before every protected request; clients don't need it.
+        The role comes from the database, so role changes and deactivation apply to tokens
+        that were already issued.
+      security:
+        - {}
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            Valid token: the identity headers are set. No `Authorization` header: anonymous,
+            no identity headers.
+          headers:
+            X-User-Id:
+              description: Present only for a valid token
+              schema: { type: string, format: uuid }
+            X-User-Role:
+              description: Present only for a valid token
+              schema: { $ref: '#/components/schemas/Role' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerifyResponse' }
+              examples:
+                authenticated:
+                  value: { authenticated: true, id: 44444444-4444-4444-8444-444444444444, role: admin }
+                anonymous:
+                  value: { authenticated: false }
+        '401':
+          description: Malformed, tampered or expired token, or the user no longer exists or is deactivated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                invalid: { value: { error: { code: INVALID_TOKEN, message: Token is invalid } } }
+                expired: { value: { error: { code: TOKEN_EXPIRED, message: Token has expired } } }
+
+  /api/users/me:
+    get:
+      tags: [Me]
+      summary: My profile
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '200':
+          description: The caller's account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [Me]
+      summary: Change my name
+      description: Only `name` can be changed. Email and role are fixed (role changes are admin-only).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMeRequest' }
+      responses:
+        '200':
+          description: Updated account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/users/me/password:
+    patch:
+      tags: [Me]
+      summary: Change my password
+      description: Tokens issued before the change stay valid until they expire (at most 1 hour).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '204': { description: Password changed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: Not logged in, or the current password is wrong
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                wrongPassword: { value: { error: { code: INVALID_CREDENTIALS, message: Current password is incorrect } } }
+                notLoggedIn: { value: { error: { code: UNAUTHORIZED, message: Login required } } }
+
+  /api/users:
+    get:
+      tags: [Admin]
+      summary: List users
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+        - name: role
+          in: query
+          schema: { $ref: '#/components/schemas/Role' }
+        - name: active
+          in: query
+          schema: { type: string, enum: ['true', 'false'] }
+        - name: search
+          in: query
+          description: Part of the name or email (case-insensitive)
+          schema: { type: string, maxLength: 100 }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: One page of users, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/users/{id}:
+    get:
+      tags: [Admin]
+      summary: Get a user
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '200':
+          description: The user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/users/{id}/role:
+    patch:
+      tags: [Admin]
+      summary: Change a user's role
+      description: Applies immediately, also to tokens already issued. An admin cannot change their own role.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+            example: { role: organizer }
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenOrSelf' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/users/{id}/status:
+    patch:
+      tags: [Admin]
+      summary: Deactivate or reactivate a user
+      description: |
+        A deactivated user cannot log in, and their existing tokens stop working immediately.
+        Users are never deleted, so orders and tickets keep pointing to a real user.
+        An admin cannot change their own status.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [active]
+              properties:
+                active: { type: boolean }
+            example: { active: false }
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenOrSelf' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token from POST /api/users/auth/login. Checked by the gateway, not by this service's routes.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: X-User-Id
+      in: header
+      required: false
+      description: |
+        Set by the gateway from the token. Only fill it in when calling the service
+        directly (port 3001) without the gateway.
+      schema: { type: string, format: uuid }
+      example: 44444444-4444-4444-8444-444444444444
+    UserRole:
+      name: X-User-Role
+      in: header
+      required: false
+      description: Set by the gateway from the database. Only for direct calls.
+      schema: { $ref: '#/components/schemas/Role' }
+      example: admin
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+
+  headers:
+    Location:
+      description: URL of the created resource
+      schema: { type: string, example: /api/users/0f8fad5b-d9cb-469f-a165-70867728950e }
+
+  schemas:
+    Role:
+      type: string
+      enum: [customer, organizer, admin]
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email, example: ana@example.com }
+        name: { type: string, example: Ana Silva }
+        role: { $ref: '#/components/schemas/Role' }
+        active: { type: boolean, example: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, name]
+      properties:
+        email: { type: string, format: email, maxLength: 254, description: Stored lowercase, example: ana@example.com }
+        password: { type: string, minLength: 8, maxLength: 72, example: Password123! }
+        name: { type: string, minLength: 2, maxLength: 100, example: Ana Silva }
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+    LoginResponse:
+      type: object
+      properties:
+        token: { type: string, description: JWT, example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9... }
+        tokenType: { type: string, enum: [Bearer] }
+        expiresIn: { type: integer, description: Seconds until the token expires, example: 3600 }
+        user: { $ref: '#/components/schemas/User' }
+    VerifyResponse:
+      type: object
+      properties:
+        authenticated: { type: boolean }
+        id: { type: string, format: uuid }
+        role: { $ref: '#/components/schemas/Role' }
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100, example: Ana Maria Silva }
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string, example: Password123! }
+        newPassword: { type: string, minLength: 8, maxLength: 72, example: NewPassword456! }
+    UserPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/User' }
+        total: { type: integer, description: Users matching the filters (all pages) }
+        limit: { type: integer }
+        offset: { type: integer }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object }
+
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            validation: { value: { error: { code: VALIDATION_ERROR, message: 'password: String must contain at least 8 character(s)' } } }
+            json: { value: { error: { code: INVALID_JSON, message: Request body is not valid JSON } } }
+    Unauthorized:
+      description: No valid token (anonymous caller)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: UNAUTHORIZED, message: Login required } }
+    Forbidden:
+      description: The caller is not an admin
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: FORBIDDEN, message: You do not have permission for this } }
+    ForbiddenOrSelf:
+      description: The caller is not an admin, or is trying to change their own account
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            notAdmin: { value: { error: { code: FORBIDDEN, message: You do not have permission for this } } }
+            self: { value: { error: { code: CANNOT_MODIFY_SELF, message: Admins cannot change their own role or status } } }
+    NotFound:
+      description: No user with this id
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: USER_NOT_FOUND, message: User not found } }
