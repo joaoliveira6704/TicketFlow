@@ -4,6 +4,12 @@ services:
   # in docker-stack.yml.
   # forwardAuth is not configured locally because the Users service is not
   # part of this compose file yet.
+  # Local dev gateway: single entry point at http://localhost.
+  # Same JWT check as docker-stack.yml: the "auth" forwardAuth middleware
+  # (defined on the users service below) calls /api/users/auth/verify and
+  # copies X-User-Id / X-User-Role onto every protected request.
+  # Requests with no token go through as anonymous; bad tokens get 401.
+  # The direct ports (3001, 3002, 8081, 8082) skip the gateway and its check.
   traefik:
     image: traefik:v3.8.1
     container_name: traefik
@@ -29,6 +35,7 @@ services:
     volumes:
       - ./docs/swagger/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./docs/swagger/index.html:/usr/share/nginx/html/index.html:ro
+      - ./services/users/swagger.yaml:/usr/share/nginx/html/users.yaml:ro
       - ./services/events/swagger.yaml:/usr/share/nginx/html/events.yaml:ro
       - ./services/orders/docs/swagger.yaml:/usr/share/nginx/html/orders.yaml:ro
       - ./services/tickets/docs/swagger.yaml:/usr/share/nginx/html/tickets.yaml:ro
@@ -60,6 +67,91 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+  users-db:
+    image: postgres:17-alpine
+    container_name: users-db
+    environment:
+      POSTGRES_DB: users
+      POSTGRES_USER: ticketflow
+      POSTGRES_PASSWORD: ticketflow
+    volumes:
+      - users_db_data:/var/lib/postgresql/data
+    ports:
+      - "5435:5432" # 5432 orders-db, 5433 tickets-db, 5434 events-db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketflow -d users"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Registration, login and the JWT check used by the gateway (forwardAuth).
+  users:
+    build: ./services/users
+    image: ticketflow/users:latest
+    container_name: users
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://ticketflow:ticketflow@users-db:5432/users
+      JWT_SECRET: local-dev-secret # local only; Swarm sets its own
+      JWT_EXPIRES_IN: 1h
+      LOG_LEVEL: info
+    ports:
+      - "3001:3000"
+    depends_on:
+      users-db:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    labels:
+      - "traefik.enable=true"
+      # JWT check: Traefik calls Users and forwards the identity headers
+      - "traefik.http.middlewares.auth.forwardauth.address=http://users:3000/api/users/auth/verify"
+      - "traefik.http.middlewares.auth.forwardauth.authresponseheaders=X-User-Id,X-User-Role"
+      - "traefik.http.middlewares.auth.forwardauth.trustforwardheader=true"
+      - "traefik.http.services.users.loadbalancer.server.port=3000"
+      # public: register / login / verify
+      - "traefik.http.routers.users-auth.rule=PathPrefix(`/api/users/auth`)"
+      - "traefik.http.routers.users-auth.entrypoints=web"
+      - "traefik.http.routers.users-auth.service=users"
+      - "traefik.http.routers.users-auth.priority=100"
+      # protected: everything else under /api/users
+      - "traefik.http.routers.users.rule=PathPrefix(`/api/users`)"
+      - "traefik.http.routers.users.entrypoints=web"
+      - "traefik.http.routers.users.service=users"
+      - "traefik.http.routers.users.middlewares=auth@docker"
+
+  # One-shot seed: idempotent SQL, safe to run on every `up`.
+  # Waits for the Users app because it applies the schema migrations on startup.
+  users-seed:
+    image: postgres:17-alpine
+    container_name: users-seed
+    environment:
+      PGPASSWORD: ticketflow
+    volumes:
+      - ./services/users/scripts:/seed:ro
+    command:
+      - "psql"
+      - "-h"
+      - "users-db"
+      - "-U"
+      - "ticketflow"
+      - "-d"
+      - "users"
+      - "-v"
+      - "ON_ERROR_STOP=1"
+      - "-f"
+      - "/seed/seed.sql"
+    depends_on:
+      users-db:
+        condition: service_healthy
+      users:
+        condition: service_healthy
+    restart: "no"
 
   orders-db:
     image: postgres:17-alpine
@@ -112,6 +204,7 @@ services:
       - "traefik.enable=true"
       - "traefik.http.routers.orders.rule=PathPrefix(`/api/orders`)"
       - "traefik.http.routers.orders.entrypoints=web"
+      - "traefik.http.routers.orders.middlewares=auth@docker"
       - "traefik.http.services.orders.loadbalancer.server.port=8080"
 
   # One-shot seed: idempotent SQL, safe to run on every `up`.
@@ -191,6 +284,7 @@ services:
       - "traefik.enable=true"
       - "traefik.http.routers.tickets.rule=PathPrefix(`/api/tickets`)"
       - "traefik.http.routers.tickets.entrypoints=web"
+      - "traefik.http.routers.tickets.middlewares=auth@docker"
       - "traefik.http.services.tickets.loadbalancer.server.port=8080"
 
   # One-shot seed: idempotent SQL, safe to run on every `up`.
@@ -261,6 +355,7 @@ services:
       - "traefik.enable=true"
       - "traefik.http.routers.events.rule=PathPrefix(`/api/events`)"
       - "traefik.http.routers.events.entrypoints=web"
+      - "traefik.http.routers.events.middlewares=auth@docker"
       - "traefik.http.services.events.loadbalancer.server.port=3000"
 
   # One-shot seed: idempotent SQL, safe to run on every `up`.
@@ -374,6 +469,7 @@ volumes:
   rabbitmq_data:
   payments_db_data:
   notifications_db_data:
+  users_db_data:
   orders_db_data:
   events_db_data:
   tickets_db_data:
