@@ -494,6 +494,7 @@ paths:
                 properties:
                   orderId: { type: string, format: uuid }
                   eventId: { type: string, format: uuid }
+                  cancelUntil: { type: string, format: date-time, description: The order can be cancelled until then }
                   items:
                     type: array
                     items:
@@ -634,6 +635,11 @@ components:
         category: { $ref: '#/components/schemas/Category' }
         startsAt: { type: string, format: date-time }
         endsAt: { type: string, format: date-time }
+        cancelUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: Customers can cancel a paid order until then. Not after `startsAt`; null means until the event starts
         eventDate:
           type: string
           format: date
@@ -663,6 +669,11 @@ components:
           format: date-time
           description: ISO 8601 with timezone, e.g. 2027-03-14T21:00:00Z
         endsAt: { type: string, format: date-time }
+        cancelUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: Customers can cancel a paid order until then. Not after `startsAt`; null means until the event starts
     EventUpdate:
       type: object
       additionalProperties: false
@@ -674,6 +685,11 @@ components:
         category: { $ref: '#/components/schemas/Category' }
         startsAt: { type: string, format: date-time }
         endsAt: { type: string, format: date-time }
+        cancelUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: Customers can cancel a paid order until then. Not after `startsAt`; null means until the event starts
         status:
           type: string
           enum: [published, cancelled]

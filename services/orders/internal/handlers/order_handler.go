@@ -84,6 +84,33 @@ func (h *OrderHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, order)
 }
 
+// Update changes the invoice details. Seats and prices can't change: cancel and reserve again.
+func (h *OrderHandler) Update(c *gin.Context) {
+	var uri OrderURI
+	if err := c.ShouldBindUri(&uri); err != nil {
+		writeError(c, http.StatusBadRequest, "VALIDATION", "Invalid order id")
+		return
+	}
+	var req UpdateOrderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, http.StatusBadRequest, "VALIDATION", err.Error())
+		return
+	}
+	if req.BillingName == nil && req.BillingTaxID == nil {
+		writeError(c, http.StatusBadRequest, "VALIDATION", "Send billingName, billingTaxId or both")
+		return
+	}
+
+	order, err := h.service.Update(c.Request.Context(), uri.ID, c.GetString(middlewares.UserIDKey),
+		models.OrderChanges{BillingName: req.BillingName, BillingTaxID: req.BillingTaxID})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, order)
+}
+
 func (h *OrderHandler) Cancel(c *gin.Context) {
 	var uri OrderURI
 	if err := c.ShouldBindUri(&uri); err != nil {
@@ -131,7 +158,9 @@ func writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, models.ErrNotFound):
 		writeError(c, http.StatusNotFound, "NOT_FOUND", "Order not found")
 	case errors.Is(err, models.ErrConflict):
-		writeError(c, http.StatusConflict, "CONFLICT", "Only pending or confirmed orders can be cancelled")
+		writeError(c, http.StatusConflict, "CONFLICT", "Only pending or confirmed orders can be changed or cancelled")
+	case errors.Is(err, models.ErrCancellationClosed):
+		writeError(c, http.StatusConflict, "CANCELLATION_CLOSED", "The deadline to cancel this order has passed")
 	case errors.Is(err, models.ErrSoldOut):
 		writeError(c, http.StatusConflict, "SOLD_OUT", "Not enough seats available")
 	case errors.Is(err, models.ErrEventNotOnSale):

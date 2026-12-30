@@ -36,6 +36,8 @@ export const typeDefs = `#graphql
     status: EventStatus!
     startsAt: DateTime!
     endsAt: DateTime!
+    "Paid orders can be cancelled until then. Null: until the event starts"
+    cancelUntil: DateTime
     venue: Venue!
     ticketTypes: [TicketType!]!
     "Seats still available, all ticket types together"

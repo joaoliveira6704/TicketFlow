@@ -11,6 +11,7 @@ const WRITABLE_COLUMNS = {
   category: 'category',
   startsAt: 'starts_at',
   endsAt: 'ends_at',
+  cancelUntil: 'cancel_until',
   status: 'status',
 };
 
@@ -35,6 +36,7 @@ function toEvent(row) {
     category: row.category,
     startsAt: row.starts_at,
     endsAt: row.ends_at,
+    cancelUntil: row.cancel_until,
     eventDate: row.event_date,
     status: row.status,
     createdAt: row.created_at,
@@ -141,13 +143,13 @@ export async function findByVenueOnDate(venueId, date) {
 }
 
 export async function create({
-  organizerId, venueId, title, description, category, startsAt, endsAt,
+  organizerId, venueId, title, description, category, startsAt, endsAt, cancelUntil = null,
 }) {
   const { rows } = await query(
-    `INSERT INTO events (organizer_id, venue_id, title, description, category, starts_at, ends_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO events (organizer_id, venue_id, title, description, category, starts_at, ends_at, cancel_until)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING id`,
-    [organizerId, venueId, title, description, category, startsAt, endsAt],
+    [organizerId, venueId, title, description, category, startsAt, endsAt, cancelUntil],
   );
   return findById(rows[0].id);
 }

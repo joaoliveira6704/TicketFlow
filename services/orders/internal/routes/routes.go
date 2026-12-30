@@ -21,6 +21,7 @@ func Register(r *gin.Engine, h *handlers.OrderHandler) {
 		orders.GET("/stats", h.Stats)   // GET    /api/orders/stats?eventId=...
 		orders.GET("/:id", h.Get)       // GET    /api/orders/123
 		orders.POST("", h.Create)       // POST   /api/orders
+		orders.PATCH("/:id", h.Update)  // PATCH  /api/orders/123 (invoice details)
 		orders.DELETE("/:id", h.Cancel) // DELETE /api/orders/123
 	}
 }

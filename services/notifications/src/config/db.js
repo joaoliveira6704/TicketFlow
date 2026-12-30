@@ -9,7 +9,8 @@ let db;
 
 /** Opens the connection. Reads MONGO_URL at call time so tests can set it first. */
 export async function connect(url = process.env.MONGO_URL || DEFAULT_URL) {
-  client = new MongoClient(url, { serverSelectionTimeoutMS: 5000 });
+  // Longer than the election of a new primary (about 10 s), so requests wait instead of failing
+  client = new MongoClient(url, { serverSelectionTimeoutMS: 20_000 });
   await client.connect();
   db = client.db();
   return db;

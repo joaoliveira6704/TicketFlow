@@ -45,8 +45,8 @@ All requests go through the Traefik gateway, which validates the JWT. Each servi
 ## Quick start (local, Docker Compose)
 
 ```bash
-git clone https://github.com/<org>/ticketflow.git
-cd ticketflow
+git clone https://github.com/joaoliveira6704/TicketFlow.git
+cd TicketFlow
 
 # create the .env files from the examples
 for s in services/*; do cp "$s/.env.example" "$s/.env"; done
@@ -100,9 +100,10 @@ docker swarm init
 
 # 2. build the images
 for s in users events orders tickets payments notifications; do
-  docker build -t ticketflow/$s:latest services/$s
+  docker build -t ticketflow/${s}:latest services/$s
 done
 docker build -t ticketflow/frontend:latest frontend
+docker build -t ticketflow/postgres-ha:latest infra/postgres
 
 # 3. deploy the stack
 docker stack deploy -c docker-stack.yml ticketflow
@@ -111,11 +112,41 @@ docker stack deploy -c docker-stack.yml ticketflow
 docker stack services ticketflow
 ```
 
-Swarm ignores `depends_on`, so some services restart a few times until their database is ready; give the first deploy about a minute. The `*-seed` and `*-migrate` services run once and then show `0/1`: that is expected. The demo logins are the same as in Compose.
+Swarm ignores `depends_on`, so some services restart a few times until their database is ready; give the first deploy about a minute. The `*-seed`, `*-migrate` and `mongo-init` services run once and then show `0/1`: that is expected. The demo logins are the same as in Compose.
 
 Stop the Compose version first (`docker compose down`): both use ports 80 and 8080.
 
-> On a multi-node Swarm, push the images to a registry (e.g. Docker Hub) and update the image names in `docker-stack.yml`, so every node can pull them.
+> Swarm can't change a config file that is in use. After editing something in `infra/` or a `swagger.yaml`, run `docker stack rm ticketflow`, wait for it to finish, and deploy again. The volumes keep the data.
+
+### High availability
+
+Nothing in the stack runs in a single copy:
+
+| Component | Copies | What happens when one dies |
+| --- | --- | --- |
+| Traefik, frontend, docs, the six services | 2 each | The other replica answers and Swarm starts a new one |
+| PostgreSQL (Patroni) | primary + synchronous replica | The replica is promoted in about 20 s. Requests that need PostgreSQL fail meanwhile |
+| etcd (decides who is the PostgreSQL primary) | 3 | The other two keep working |
+| MongoDB (replica set) | 3 | A new primary is elected in about 5 s; requests wait for it |
+| RabbitMQ (quorum queues) | 3 | Services reconnect to another node; every message is on all three |
+| HAProxy (leads to the PostgreSQL primary and to a live RabbitMQ node) | 2 | Services reconnect through the other one |
+
+The four PostgreSQL services share one cluster, but each has its own database and its own login, which can't connect to the others. Payments and Notifications have separate databases in the MongoDB replica set. Compose keeps one container per database, because it is only for development.
+
+**With a single machine, that machine is still a single point of failure**: the copies protect against a crashed container, not against losing the computer. For that, use three Swarm **manager** nodes and:
+
+1. push the images to a registry (e.g. Docker Hub) and update the image names in `docker-stack.yml`, so every node can pull them;
+2. have this repository at the same path on every node: the migrations and seeds are mounted from it;
+3. pin each cluster node to a machine, so that it finds its volume again after a restart:
+
+```bash
+export NODE_1="node.hostname == machine-a"
+export NODE_2="node.hostname == machine-b"
+export NODE_3="node.hostname == machine-c"
+docker stack deploy -c docker-stack.yml ticketflow
+```
+
+The passwords in `docker-stack.yml` are for the demo only.
 
 To remove the stack: `docker stack rm ticketflow`.
 
@@ -199,6 +230,24 @@ docker service ps ticketflow_events
 curl http://localhost/api/events
 ```
 
+The databases and the broker can fail too:
+
+```bash
+# who is the PostgreSQL primary?
+docker exec $(docker ps -q --filter name=ticketflow_postgres-1) patronictl -c /etc/patroni.yml list
+
+# kill it for good (here postgres-1) and ask again: after about 20 s the other one is the leader
+docker service scale ticketflow_postgres-1=0
+docker exec $(docker ps -q --filter name=ticketflow_postgres-2) patronictl -c /etc/patroni.yml list
+
+# bring it back: it joins as the replica
+docker service scale ticketflow_postgres-1=1
+
+# the same with a MongoDB or RabbitMQ node: purchases keep working
+docker kill $(docker ps -q --filter name=ticketflow_mongo-1)
+docker kill $(docker ps -q --filter name=ticketflow_rabbitmq-1)
+```
+
 If Notifications is stopped, purchases still work: its messages wait in RabbitMQ and are processed when it comes back.
 
 ## Configuration
@@ -244,10 +293,11 @@ cd services/orders && go test -race ./...
 ## Project structure
 
 ```
-ticketflow/
+TicketFlow/
 ├── .agents/            # context for AI coding agents (see AGENTS.md)
 ├── .github/workflows/  # CI
 ├── frontend/           # demo web app (static, nginx)
+├── infra/              # Swarm only: Patroni, HAProxy, RabbitMQ and MongoDB cluster config
 ├── docs/               # report and diagrams
 ├── postman/            # API collection and environments
 ├── services/
@@ -268,11 +318,13 @@ Node services use `src/{routes,controllers,services,models}`; Go services use `i
 
 | Name | Responsibilities |
 | --- | --- |
-| A | users, events, API gateway, GraphQL |
-| B | orders, tickets, logging |
-| C | payments, notifications, RabbitMQ, Docker Swarm |
+| Miguel Neto | users, events, API gateway, GraphQL |
+| João Oliveira | orders, tickets, logging |
+| Emanuel Gomes | payments, notifications, RabbitMQ, Docker Swarm |
 
 ## Documentation
 
-- Report: `docs/`
+- How the app works, service by service (in Portuguese): [docs/arquitetura.md](docs/arquitetura.md)
+- Difficulties and how they were solved (in Portuguese): [docs/dificuldades.md](docs/dificuldades.md)
+- First delivery report: [docs/delivery1.md](docs/delivery1.md)
 - Architecture decisions and conventions: `.agents/`

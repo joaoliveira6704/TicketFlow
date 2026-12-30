@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -137,9 +138,66 @@ func (m *OrderModel) CancelUnpaid(ctx context.Context, messageID, orderID string
 	})
 }
 
+// CancelForEvent handles event.updated of a cancelled event: every pending or paid
+// order is cancelled, whatever its deadline, and order.cancelled refunds the paid ones.
+func (m *OrderModel) CancelForEvent(ctx context.Context, messageID, eventID string) error {
+	return m.once(ctx, messageID, "event.updated", func(tx pgx.Tx) error {
+		// Create takes the same lock, so an order is either seen here or refused there
+		if err := lockEvent(ctx, tx, eventID, false); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO cancelled_events (event_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING`, eventID); err != nil {
+			return fmt.Errorf("record cancelled event: %w", err)
+		}
+		rows, err := tx.Query(ctx, orderSelect+`
+			WHERE o.event_id = $1::uuid AND o.status IN ('pending', 'confirmed')
+			ORDER BY o.id FOR UPDATE OF o`, eventID)
+		if err != nil {
+			return fmt.Errorf("lock orders of event: %w", err)
+		}
+		defer rows.Close()
+		orders, err := scanOrders(rows)
+		if err != nil {
+			return fmt.Errorf("scan orders of event: %w", err)
+		}
+		rows.Close()
+		for i := range orders {
+			if err := transition(ctx, tx, &orders[i], OrderCancelled, EventOrderCancelled); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// lockEvent makes saving orders of an event and cancelling the event wait for each other.
+func lockEvent(ctx context.Context, tx pgx.Tx, eventID string, shared bool) error {
+	lock := `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+	if shared {
+		lock = `SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))`
+	}
+	if _, err := tx.Exec(ctx, lock, strings.ToLower(eventID)); err != nil {
+		return fmt.Errorf("lock event: %w", err)
+	}
+	return nil
+}
+
 // handleOnce runs handle with the order locked, in the same transaction that
-// records messageID. A message that was already handled is skipped.
+// records messageID.
 func (m *OrderModel) handleOnce(ctx context.Context, messageID, eventType, orderID string, handle func(pgx.Tx, *Order) error) error {
+	return m.once(ctx, messageID, eventType, func(tx pgx.Tx) error {
+		order, err := lockOrder(ctx, tx, orderID)
+		if err != nil {
+			return err
+		}
+		return handle(tx, order)
+	})
+}
+
+// once runs handle in the transaction that records messageID. A message that was
+// already handled is skipped.
+func (m *OrderModel) once(ctx context.Context, messageID, eventType string, handle func(pgx.Tx) error) error {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -156,11 +214,7 @@ func (m *OrderModel) handleOnce(ctx context.Context, messageID, eventType, order
 		return nil
 	}
 
-	order, err := lockOrder(ctx, tx, orderID)
-	if err != nil {
-		return err
-	}
-	if err := handle(tx, order); err != nil {
+	if err := handle(tx); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

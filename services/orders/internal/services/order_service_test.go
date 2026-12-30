@@ -53,6 +53,12 @@ func (f *fakeStore) Cancel(ctx context.Context, id, userID string) error {
 	return f.cancelErr
 }
 
+func (f *fakeStore) Update(ctx context.Context, id, userID string, changes models.OrderChanges) (*models.Order, error) {
+	return f.order, f.findErr
+}
+
+func (f *fakeStore) CancelForEvent(ctx context.Context, messageID, eventID string) error { return nil }
+
 func (f *fakeStore) ExpirePending(ctx context.Context) (int64, error) {
 	if f.expireCh != nil {
 		select {
@@ -92,7 +98,7 @@ type fakeEvents struct {
 	released []string
 }
 
-func (f *fakeEvents) Reserve(ctx context.Context, orderID, eventID, userID string, items []models.OrderItem) ([]models.OrderItem, error) {
+func (f *fakeEvents) Reserve(ctx context.Context, orderID, eventID, userID string, items []models.OrderItem) (*models.Reservation, error) {
 	f.reserved++
 	if f.err != nil {
 		return nil, f.err
@@ -102,7 +108,7 @@ func (f *fakeEvents) Reserve(ctx context.Context, orderID, eventID, userID strin
 		item.UnitPrice = 1500
 		priced[i] = item
 	}
-	return priced, nil
+	return &models.Reservation{Items: priced}, nil
 }
 
 func (f *fakeEvents) Release(ctx context.Context, orderID string) error {

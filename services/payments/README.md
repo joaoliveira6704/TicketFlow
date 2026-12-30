@@ -30,6 +30,8 @@ Without the gateway, send `X-User-Id` (and optionally `X-User-Role`) yourself; T
 | POST | `/api/payments` | Pay a pending order: `{ "orderId": "...", "cardNumber": "4242424242424242" }` |
 | GET | `/api/payments` | My payments, newest first |
 | GET | `/api/payments/{id}` | One payment (owner or admin) |
+| PATCH | `/api/payments/{id}` | Change its `description`, nothing else |
+| DELETE | `/api/payments/{id}` | Delete a failed payment (409 if it moved money) |
 
 The amount is read from Orders. A declined card answers 201 with `status: "failed"`, and Orders
 then cancels the order: the customer needs a new one to try again.

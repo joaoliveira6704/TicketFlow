@@ -19,6 +19,8 @@ func Register(r *gin.Engine, h *handlers.TicketHandler) {
 	{
 		tickets.GET("", h.ListMine)                  // GET   /api/tickets (my tickets)
 		tickets.GET("/:code", h.GetByCode)           // GET   /api/tickets/{code}
+		tickets.PATCH("/:code", h.Update)            // PATCH /api/tickets/{code} (holder name)
+		tickets.DELETE("/:code", h.Delete)           // DELETE /api/tickets/{code} (used or cancelled)
 		tickets.PATCH("/:code/validate", h.Validate) // PATCH /api/tickets/{code}/validate
 	}
 }

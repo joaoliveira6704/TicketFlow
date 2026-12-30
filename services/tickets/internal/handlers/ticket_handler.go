@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
 
 	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/middlewares"
 	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/models"
@@ -69,6 +70,45 @@ func (h *TicketHandler) Validate(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, ticket)
+}
+
+// Update lets the owner name who will use the ticket.
+func (h *TicketHandler) Update(c *gin.Context) {
+	var req UpdateTicketRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, http.StatusBadRequest, "VALIDATION", err.Error())
+		return
+	}
+
+	ticket, err := h.service.SetHolder(c.Request.Context(), c.Param("code"), c.GetString(middlewares.UserIDKey), req.HolderName)
+	if err != nil {
+		writeChangeError(c, err, "TICKET_NOT_VALID", "Only valid tickets can be changed")
+		return
+	}
+
+	c.JSON(http.StatusOK, ticket)
+}
+
+// Delete lets the owner remove a used or cancelled ticket.
+func (h *TicketHandler) Delete(c *gin.Context) {
+	if err := h.service.Delete(c.Request.Context(), c.Param("code"), c.GetString(middlewares.UserIDKey)); err != nil {
+		writeChangeError(c, err, "TICKET_STILL_VALID", "Valid tickets can't be deleted; cancel the order instead")
+		return
+	}
+
+	c.Status(http.StatusNoContent)
+}
+
+func writeChangeError(c *gin.Context, err error, conflictCode, conflictMessage string) {
+	switch {
+	case errors.Is(err, models.ErrConflict):
+		writeError(c, http.StatusConflict, conflictCode, conflictMessage)
+	case errors.Is(err, models.ErrNotFound):
+		writeError(c, http.StatusNotFound, "NOT_FOUND", "Ticket not found")
+	default:
+		log.Ctx(c.Request.Context()).Error().Err(err).Msg("unhandled error")
+		writeError(c, http.StatusInternalServerError, "INTERNAL", "Internal server error")
+	}
 }
 
 func isStaff(c *gin.Context) bool {

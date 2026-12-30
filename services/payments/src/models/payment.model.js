@@ -39,6 +39,7 @@ const paymentSchema = new mongoose.Schema(
     },
     currency: { type: String, default: 'EUR', uppercase: true, minlength: 3, maxlength: 3 },
     status: { type: String, enum: PAYMENT_STATUSES, required: true },
+    description: { type: String, maxlength: 200 },
     cardLast4: { type: String, match: /^\d{4}$/ },
     // Full simulated provider response, stored as received (flexible shape: the reason for MongoDB here)
     providerResponse: { type: mongoose.Schema.Types.Mixed },
@@ -119,6 +120,19 @@ export async function refundByOrderId(orderId, refund) {
     { $set: { status: 'refunded', refund } },
     { returnDocument: 'after' },
   ));
+}
+
+export async function updateDescription(id, description) {
+  return toPlain(await Payment.findByIdAndUpdate(id, { $set: { description } }, { returnDocument: 'after' }));
+}
+
+/**
+ * Deletes a failed payment, unless its payment.failed event is still waiting to be published.
+ * @returns {Promise<boolean>} true if it was deleted
+ */
+export async function removeFailed(id) {
+  const { deletedCount } = await Payment.deleteOne({ _id: id, status: 'failed', outbox: { $size: 0 } });
+  return deletedCount > 0;
 }
 
 /** Events saved before `before` that were not published yet, oldest first. */

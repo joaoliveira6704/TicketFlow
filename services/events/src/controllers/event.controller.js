@@ -32,6 +32,7 @@ const eventFields = {
   category: z.enum(EVENT_CATEGORIES),
   startsAt: isoDateTime,
   endsAt: isoDateTime,
+  cancelUntil: isoDateTime.nullable().optional(),
 };
 
 const createBody = z.object(eventFields).strict();

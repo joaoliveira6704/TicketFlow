@@ -8,10 +8,64 @@
 #
 # Build the images on the manager node before deploying (see README):
 #   for s in users events orders tickets payments notifications; do
-#     docker build -t ticketflow/$s:latest services/$s
+#     docker build -t ticketflow/${s}:latest services/$s
 #   done
 #   docker build -t ticketflow/frontend:latest frontend
+#   docker build -t ticketflow/postgres-ha:latest infra/postgres
 #   docker stack deploy -c docker-stack.yml ticketflow
+#
+# Nothing runs in a single copy. The stateless services have 2 replicas; the
+# stateful ones are clusters whose nodes are separate services (postgres-1,
+# postgres-2...), because each node needs its own name and its own volume.
+#
+# On a Swarm with several machines, pin each node to one, so that it finds its
+# volume again and losing a machine costs one node of each cluster:
+#   export NODE_1="node.hostname == machine-a"
+#   export NODE_2="node.hostname == machine-b"
+#   export NODE_3="node.hostname == machine-c"
+
+# Give up on a dead TCP connection (its machine or container vanished) after about
+# 10 s. The Linux default is 15 minutes, and requests would hang meanwhile.
+x-tcp: &tcp
+  net.ipv4.tcp_retries2: 5
+  net.ipv4.tcp_keepalive_time: 5
+  net.ipv4.tcp_keepalive_intvl: 2
+  net.ipv4.tcp_keepalive_probes: 3
+
+x-stateful: &stateful
+  networks:
+    - ticketflow
+
+x-etcd: &etcd
+  <<: *stateful
+  image: quay.io/coreos/etcd:v3.5.17
+
+x-postgres: &postgres
+  <<: *stateful
+  image: ticketflow/postgres-ha:latest
+  healthcheck:
+    test: ["CMD", "curl", "-fs", "http://127.0.0.1:8008/liveness"]
+    interval: 5s
+    timeout: 3s
+    retries: 6
+    start_period: 30s
+
+x-mongo: &mongo
+  <<: *stateful
+  image: mongo:7
+  command: ["mongod", "--replSet", "ticketflow", "--bind_ip_all"]
+
+x-rabbitmq: &rabbitmq
+  <<: *stateful
+  image: rabbitmq:4-management-alpine
+  environment:
+    RABBITMQ_DEFAULT_USER: guest
+    RABBITMQ_DEFAULT_PASS: guest
+    # Shared secret that lets the nodes join each other. Change it with the passwords
+    RABBITMQ_ERLANG_COOKIE: ticketflow-change-me
+  configs:
+    - source: rabbitmq_conf
+      target: /etc/rabbitmq/conf.d/20-cluster.conf
 
 services:
   # ---------------------------------------------------------------------------
@@ -55,131 +109,290 @@ services:
           - node.role == manager
 
   # ---------------------------------------------------------------------------
-  # Broker
+  # Broker: 3-node cluster, durable queues kept on every node (quorum queues).
+  # Services use haproxy:5672.
   # ---------------------------------------------------------------------------
-  rabbitmq:
-    image: rabbitmq:4-management-alpine
-    environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
+  rabbitmq-1:
+    <<: *rabbitmq
+    hostname: rabbitmq-1
     volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    ports:
-      - "15672:15672" # management UI
+      - rabbitmq_1_data:/var/lib/rabbitmq
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_1:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  rabbitmq-2:
+    <<: *rabbitmq
+    hostname: rabbitmq-2
+    volumes:
+      - rabbitmq_2_data:/var/lib/rabbitmq
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_2:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  rabbitmq-3:
+    <<: *rabbitmq
+    hostname: rabbitmq-3
+    volumes:
+      - rabbitmq_3_data:/var/lib/rabbitmq
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_3:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL: primary + synchronous replica, failover by Patroni. etcd holds the
+  # vote on who is primary, so it needs 3 nodes. One cluster, but a separate
+  # database and login per service (infra/postgres/create-databases.sh).
+  # Services use haproxy:5432, which always leads to the primary.
+  # ---------------------------------------------------------------------------
+  etcd-1:
+    <<: *etcd
+    hostname: etcd-1
+    command:
+      - etcd
+      - --name=etcd-1
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd-1:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd-1:2380
+      - --initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380
+      - --initial-cluster-token=ticketflow
+      - --initial-cluster-state=new
+      - --auto-compaction-retention=1
+    volumes:
+      - etcd_1_data:/etcd-data
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_1:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  etcd-2:
+    <<: *etcd
+    hostname: etcd-2
+    command:
+      - etcd
+      - --name=etcd-2
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd-2:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd-2:2380
+      - --initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380
+      - --initial-cluster-token=ticketflow
+      - --initial-cluster-state=new
+      - --auto-compaction-retention=1
+    volumes:
+      - etcd_2_data:/etcd-data
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_2:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  etcd-3:
+    <<: *etcd
+    hostname: etcd-3
+    command:
+      - etcd
+      - --name=etcd-3
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd-3:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd-3:2380
+      - --initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380
+      - --initial-cluster-token=ticketflow
+      - --initial-cluster-state=new
+      - --auto-compaction-retention=1
+    volumes:
+      - etcd_3_data:/etcd-data
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_3:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  postgres-1:
+    <<: *postgres
+    hostname: postgres-1
+    environment:
+      PATRONI_NAME: postgres-1
+      PATRONI_RESTAPI_CONNECT_ADDRESS: postgres-1:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: postgres-1:5432
+      PATRONI_SUPERUSER_USERNAME: postgres
+      PATRONI_SUPERUSER_PASSWORD: ticketflow
+      PATRONI_REPLICATION_USERNAME: replicator
+      PATRONI_REPLICATION_PASSWORD: ticketflow
+      SERVICE_DB_PASSWORD: ticketflow
+    volumes:
+      - postgres_1_data:/var/lib/postgresql/data
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_1:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  postgres-2:
+    <<: *postgres
+    hostname: postgres-2
+    environment:
+      PATRONI_NAME: postgres-2
+      PATRONI_RESTAPI_CONNECT_ADDRESS: postgres-2:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: postgres-2:5432
+      PATRONI_SUPERUSER_USERNAME: postgres
+      PATRONI_SUPERUSER_PASSWORD: ticketflow
+      PATRONI_REPLICATION_USERNAME: replicator
+      PATRONI_REPLICATION_PASSWORD: ticketflow
+      SERVICE_DB_PASSWORD: ticketflow
+    volumes:
+      - postgres_2_data:/var/lib/postgresql/data
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_2:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  # ---------------------------------------------------------------------------
+  # MongoDB: 3-node replica set, a separate database per service. The driver
+  # finds the primary by itself, so it needs no proxy.
+  # ---------------------------------------------------------------------------
+  mongo-1:
+    <<: *mongo
+    hostname: mongo-1
+    volumes:
+      - mongo_1_data:/data/db
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_1:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  mongo-2:
+    <<: *mongo
+    hostname: mongo-2
+    volumes:
+      - mongo_2_data:/data/db
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_2:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  mongo-3:
+    <<: *mongo
+    hostname: mongo-3
+    volumes:
+      - mongo_3_data:/data/db
+    deploy:
+      # The name must resolve to the node itself, not to a virtual IP
+      endpoint_mode: dnsrr
+      replicas: 1
+      placement:
+        constraints:
+          - "${NODE_3:-node.platform.os == linux}"
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  # One-shot: creates the replica set on the first deploy
+  mongo-init:
+    image: mongo:7
+    command: ["sh", "/init-replica-set.sh"]
+    configs:
+      - source: mongo_init
+        target: /init-replica-set.sh
     networks:
       - ticketflow
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
     deploy:
       replicas: 1
       restart_policy:
         condition: on-failure
+        delay: 5s
+        max_attempts: 20
+        window: 120s
 
   # ---------------------------------------------------------------------------
-  # Databases (one per service, never shared)
+  # Way in to PostgreSQL (primary only) and RabbitMQ (any live node)
   # ---------------------------------------------------------------------------
-  users-db:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: users
-      POSTGRES_USER: ticketflow
-      POSTGRES_PASSWORD: ticketflow
-    volumes:
-      - users_db_data:/var/lib/postgresql/data
+  haproxy:
+    image: haproxy:3.0-alpine
+    configs:
+      - source: haproxy_cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+    ports:
+      - "15672:15672" # RabbitMQ management UI
     networks:
       - ticketflow
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ticketflow -d users"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8404/health"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 3
     deploy:
-      replicas: 1
-
-  events-db:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: events
-      POSTGRES_USER: ticketflow
-      POSTGRES_PASSWORD: ticketflow
-    volumes:
-      - events_db_data:/var/lib/postgresql/data
-    networks:
-      - ticketflow
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ticketflow -d events"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    deploy:
-      replicas: 1
-
-  orders-db:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: orders
-      POSTGRES_USER: ticketflow
-      POSTGRES_PASSWORD: ticketflow
-    volumes:
-      - orders_db_data:/var/lib/postgresql/data
-    networks:
-      - ticketflow
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ticketflow -d orders"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    deploy:
-      replicas: 1
-
-  tickets-db:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: tickets
-      POSTGRES_USER: ticketflow
-      POSTGRES_PASSWORD: ticketflow
-    volumes:
-      - tickets_db_data:/var/lib/postgresql/data
-    networks:
-      - ticketflow
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ticketflow -d tickets"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    deploy:
-      replicas: 1
-
-  payments-db:
-    image: mongo:7
-    volumes:
-      - payments_db_data:/data/db
-    networks:
-      - ticketflow
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    deploy:
-      replicas: 1
-
-  notifications-db:
-    image: mongo:7
-    volumes:
-      - notifications_db_data:/data/db
-    networks:
-      - ticketflow
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    deploy:
-      replicas: 1
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: any
+        delay: 1s
 
   # ---------------------------------------------------------------------------
   # Database migrations (one-shot on deploy; retry until the DB is ready)
@@ -188,7 +401,7 @@ services:
     image: migrate/migrate:v4.18.1
     command:
       - "-path=/migrations"
-      - "-database=postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable"
+      - "-database=postgres://orders:ticketflow@haproxy:5432/orders?sslmode=disable"
       - "up"
     volumes:
       - ./services/orders/migrations:/migrations:ro
@@ -206,7 +419,7 @@ services:
     image: migrate/migrate:v4.18.1
     command:
       - "-path=/migrations"
-      - "-database=postgres://ticketflow:ticketflow@tickets-db:5432/tickets?sslmode=disable"
+      - "-database=postgres://tickets:ticketflow@haproxy:5432/tickets?sslmode=disable"
       - "up"
     volumes:
       - ./services/tickets/migrations:/migrations:ro
@@ -230,7 +443,7 @@ services:
     image: postgres:17-alpine
     environment:
       PGPASSWORD: ticketflow
-    command: ["psql", "-h", "users-db", "-U", "ticketflow", "-d", "users", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    command: ["psql", "-h", "haproxy", "-U", "users", "-d", "users", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
     volumes:
       - ./services/users/scripts:/seed:ro
     networks:
@@ -247,7 +460,7 @@ services:
     image: postgres:17-alpine
     environment:
       PGPASSWORD: ticketflow
-    command: ["psql", "-h", "events-db", "-U", "ticketflow", "-d", "events", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    command: ["psql", "-h", "haproxy", "-U", "events", "-d", "events", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
     volumes:
       - ./services/events/scripts:/seed:ro
     networks:
@@ -264,7 +477,7 @@ services:
     image: postgres:17-alpine
     environment:
       PGPASSWORD: ticketflow
-    command: ["psql", "-h", "orders-db", "-U", "ticketflow", "-d", "orders", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    command: ["psql", "-h", "haproxy", "-U", "orders", "-d", "orders", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
     volumes:
       - ./services/orders/scripts:/seed:ro
     networks:
@@ -281,7 +494,7 @@ services:
     image: postgres:17-alpine
     environment:
       PGPASSWORD: ticketflow
-    command: ["psql", "-h", "tickets-db", "-U", "ticketflow", "-d", "tickets", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    command: ["psql", "-h", "haproxy", "-U", "tickets", "-d", "tickets", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
     volumes:
       - ./services/tickets/scripts:/seed:ro
     networks:
@@ -303,9 +516,10 @@ services:
   # by every protected router.
   users:
     image: ticketflow/users:latest
+    sysctls: *tcp
     environment:
       PORT: "3000"
-      DATABASE_URL: postgres://ticketflow:ticketflow@users-db:5432/users?sslmode=disable
+      DATABASE_URL: postgres://users:ticketflow@haproxy:5432/users?sslmode=disable
       JWT_SECRET: change-me
       LOG_LEVEL: info
     networks:
@@ -346,10 +560,11 @@ services:
   # events: REST + GraphQL (/api/events/graphql), protected.
   events:
     image: ticketflow/events:latest
+    sysctls: *tcp
     environment:
       PORT: "3000"
-      DATABASE_URL: postgres://ticketflow:ticketflow@events-db:5432/events?sslmode=disable
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      DATABASE_URL: postgres://events:ticketflow@haproxy:5432/events?sslmode=disable
+      RABBITMQ_URL: amqp://guest:guest@haproxy:5672/?heartbeat=10
       JWT_SECRET: change-me
       LOG_LEVEL: info
     networks:
@@ -375,10 +590,11 @@ services:
   # orders: REST, protected.
   orders:
     image: ticketflow/orders:latest
+    sysctls: *tcp
     environment:
       PORT: "8080"
-      DATABASE_URL: postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      DATABASE_URL: postgres://orders:ticketflow@haproxy:5432/orders?sslmode=disable&connect_timeout=5
+      RABBITMQ_URL: amqp://guest:guest@haproxy:5672/?heartbeat=10
       EVENTS_URL: http://events:3000
       JWT_SECRET: change-me
       LOG_LEVEL: info
@@ -406,10 +622,11 @@ services:
   # only organizers/staff can validate.
   tickets:
     image: ticketflow/tickets:latest
+    sysctls: *tcp
     environment:
       PORT: "8080"
-      DATABASE_URL: postgres://ticketflow:ticketflow@tickets-db:5432/tickets?sslmode=disable
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      DATABASE_URL: postgres://tickets:ticketflow@haproxy:5432/tickets?sslmode=disable&connect_timeout=5
+      RABBITMQ_URL: amqp://guest:guest@haproxy:5672/?heartbeat=10
       JWT_SECRET: change-me
       LOG_LEVEL: info
     networks:
@@ -435,10 +652,11 @@ services:
   # payments: REST, protected.
   payments:
     image: ticketflow/payments:latest
+    sysctls: *tcp
     environment:
       PORT: "3000"
-      MONGO_URL: mongodb://payments-db:27017/payments
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      MONGO_URL: mongodb://mongo-1:27017,mongo-2:27017,mongo-3:27017/payments?replicaSet=ticketflow
+      RABBITMQ_URL: amqp://guest:guest@haproxy:5672/?heartbeat=10
       ORDERS_URL: http://orders:8080
       JWT_SECRET: change-me
       LOG_LEVEL: info
@@ -465,10 +683,11 @@ services:
   # notifications: REST history + RabbitMQ consumer, protected.
   notifications:
     image: ticketflow/notifications:latest
+    sysctls: *tcp
     environment:
       PORT: "3000"
-      MONGO_URL: mongodb://notifications-db:27017/notifications
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      MONGO_URL: mongodb://mongo-1:27017,mongo-2:27017,mongo-3:27017/notifications?replicaSet=ticketflow
+      RABBITMQ_URL: amqp://guest:guest@haproxy:5672/?heartbeat=10
       JWT_SECRET: change-me
       LOG_LEVEL: info
     networks:
@@ -561,6 +780,12 @@ networks:
     attachable: true
 
 configs:
+  haproxy_cfg:
+    file: ./infra/haproxy/haproxy.cfg
+  rabbitmq_conf:
+    file: ./infra/rabbitmq/rabbitmq.conf
+  mongo_init:
+    file: ./infra/mongo/init-replica-set.sh
   docs_nginx:
     file: ./docs/swagger/nginx.conf
   docs_index:
@@ -577,10 +802,14 @@ configs:
     file: ./services/notifications/swagger.yaml
 
 volumes:
-  rabbitmq_data:
-  users_db_data:
-  events_db_data:
-  orders_db_data:
-  tickets_db_data:
-  payments_db_data:
-  notifications_db_data:
+  rabbitmq_1_data:
+  rabbitmq_2_data:
+  rabbitmq_3_data:
+  etcd_1_data:
+  etcd_2_data:
+  etcd_3_data:
+  postgres_1_data:
+  postgres_2_data:
+  mongo_1_data:
+  mongo_2_data:
+  mongo_3_data:

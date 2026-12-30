@@ -2,7 +2,7 @@ import { createApp } from './app.js';
 import { env, assertRequiredEnv } from './config/env.js';
 import { connectDb, disconnectDb } from './config/db.js';
 import { logger } from './config/logger.js';
-import { startMessaging } from './messaging/rabbitmq.js';
+import { runMessaging } from './messaging/rabbitmq.js';
 import { ensureIndexes } from './models/payment.model.js';
 import { startRelay } from './services/outbox.service.js';
 import { handleOrderCancelled } from './services/payment.service.js';
@@ -37,16 +37,9 @@ async function start() {
     logger.warn('RABBITMQ_URL is not set: events are saved but not published, and refunds do not run');
     return;
   }
-  // If the broker connection drops, exit and let Docker/Swarm restart us.
-  // Nothing is lost: our events are in MongoDB and incoming ones wait in the queue.
-  messaging = await startMessaging({
-    url: env.rabbitmqUrl,
-    onOrderCancelled: handleOrderCancelled,
-    onConnectionLost: () => {
-      logger.error('lost connection to RabbitMQ, exiting so the container restarts');
-      process.exit(1);
-    },
-  });
+  // The API keeps working while the broker is down: our events are in MongoDB and
+  // incoming ones wait in the queue.
+  messaging = runMessaging({ url: env.rabbitmqUrl, onOrderCancelled: handleOrderCancelled });
   stopRelay = startRelay();
 }
 

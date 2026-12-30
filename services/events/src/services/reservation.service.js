@@ -9,11 +9,11 @@ const REFUSALS = {
   SOLD_OUT: (id) => conflict('SOLD_OUT', 'Not enough seats available', { ticketTypeId: id }),
 };
 
-/** Holds the seats and returns the price of each item: clients never choose it. */
+/** Holds the seats and returns the price of each item and the cancellation deadline: clients never choose them. */
 export async function reserveSeats(input) {
   try {
-    const items = await reservationModel.reserve(input);
-    return { orderId: input.orderId, eventId: input.eventId, items };
+    const reservation = await reservationModel.reserve(input);
+    return { orderId: input.orderId, eventId: input.eventId, ...reservation };
   } catch (err) {
     if (err instanceof reservationModel.ReservationRefused) throw REFUSALS[err.reason](err.ticketTypeId);
     throw err;

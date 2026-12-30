@@ -4,7 +4,7 @@ import app from './app.js';
 import * as db from './config/db.js';
 import { logger } from './config/logger.js';
 import { ensureIndexes } from './models/notification.model.js';
-import { startConsumer } from './messaging/rabbitmq.js';
+import { runConsumer } from './messaging/rabbitmq.js';
 import { handleDomainEvent } from './services/domainEvent.service.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -38,18 +38,10 @@ async function main() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 
-  // 4. Consume domain events. If the broker connection drops, exit and let
-  //    Docker/Swarm restart us: messages wait in the durable queue meanwhile.
+  // 4. Consume domain events. The API keeps working while the broker is down:
+  //    messages wait in the durable queue and the connection is retried forever.
   if (RABBITMQ_URL) {
-    consumer = await startConsumer({
-      url: RABBITMQ_URL,
-      handle: handleDomainEvent,
-      logger,
-      onConnectionLost: () => {
-        logger.error('lost connection to RabbitMQ, exiting so the container restarts');
-        process.exit(1);
-      },
-    });
+    consumer = runConsumer({ url: RABBITMQ_URL, handle: handleDomainEvent, logger });
   } else {
     logger.warn('RABBITMQ_URL is not set: running without the event consumer');
   }

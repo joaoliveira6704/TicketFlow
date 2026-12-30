@@ -874,6 +874,367 @@
           },
           "response": [],
           "id": "53077f27-5703-55d8-8016-52174a85b727"
+        },
+        {
+          "name": "Reactivate the user (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"User is active\", () => pm.expect(body.active === true).to.equal(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{newUserId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{newUserId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "5e9b4641-a461-5c00-8ecc-1733a0246af0"
+        },
+        {
+          "name": "Delete my account",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{newUserToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "fed3f735-b3cf-5cb9-b949-2a40d975f4bf"
+        },
+        {
+          "name": "The token of a deleted user is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{newUserToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "9425ab11-915d-56b1-8254-98f0903717a2"
+        },
+        {
+          "name": "Register a user to delete",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('tempUserId', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "auth",
+                "register"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Temporary User\",\n  \"email\": \"{{newUserEmail}}\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "2788535c-9a11-54e2-b087-3c444a9098d7"
+        },
+        {
+          "name": "Delete user as a customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "const body = pm.response.json();",
+                  "pm.test('Error code is FORBIDDEN', () => pm.expect(body.error.code).to.equal('FORBIDDEN'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{tempUserId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{tempUserId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "f4bbbcb2-4cf5-5e4c-b9b9-840e266694e4"
+        },
+        {
+          "name": "Delete user (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{tempUserId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{tempUserId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "72f533e8-86d4-5f53-afef-e3837c276bf9"
+        },
+        {
+          "name": "The deleted user is gone (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "const body = pm.response.json();",
+                  "pm.test('Error code is USER_NOT_FOUND', () => pm.expect(body.error.code).to.equal('USER_NOT_FOUND'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{tempUserId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{tempUserId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "bf3c7338-df1f-5f97-a102-7c717fb93d2e"
+        },
+        {
+          "name": "Admins can't delete themselves",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "const body = pm.response.json();",
+                  "pm.test('Error code is CANNOT_MODIFY_SELF', () => pm.expect(body.error.code).to.equal('CANNOT_MODIFY_SELF'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "cbda716b-44a4-5d27-9f16-5173a8e24a82"
         }
       ],
       "id": "7175c4b9-2561-5e5f-8a8b-f31c948c481b"
@@ -1516,6 +1877,132 @@
               },
               "response": [],
               "id": "a9ff854c-5470-522e-ade6-923c97686ac1"
+            },
+            {
+              "name": "Set the cancellation deadline",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Two days before the event",
+                      "const start = new Date(pm.collectionVariables.get('startsAt'));",
+                      "pm.collectionVariables.set('cancelUntil', new Date(start.getTime() - 48 * 3600 * 1000).toISOString());"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"Deadline saved\", () => pm.expect(body.cancelUntil === pm.collectionVariables.get('cancelUntil')).to.equal(true));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/events/{{newEventId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "events",
+                    "{{newEventId}}"
+                  ]
+                },
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{organizerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "description": "Until when customers can cancel a paid order and be refunded. Send null to allow it until the event starts.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"cancelUntil\": \"{{cancelUntil}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "46bc94e5-6e4d-5fc7-96a7-1999e61fb6fe"
+            },
+            {
+              "name": "Deadline after the event starts",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                      "const body = pm.response.json();",
+                      "pm.test('Error code is INVALID_DATES', () => pm.expect(body.error.code).to.equal('INVALID_DATES'));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/events/{{newEventId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "events",
+                    "{{newEventId}}"
+                  ]
+                },
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{organizerToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"cancelUntil\": \"{{endsAt}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "514bf178-2485-517a-9a62-6aa63fab80d8"
             },
             {
               "name": "Publish event",
@@ -2368,6 +2855,7 @@
                   "const body = pm.response.json();",
                   "pm.test(\"It is pending\", () => pm.expect(body.status === 'pending').to.equal(true));",
                   "pm.test(\"The price comes from Events\", () => pm.expect(body.total === 6000).to.equal(true));",
+                  "pm.test(\"So does the cancellation deadline\", () => pm.expect(new Date(body.cancelUntil).getTime() === new Date(pm.collectionVariables.get('cancelUntil')).getTime()).to.equal(true));",
                   "if (pm.response.code === 201) pm.collectionVariables.set('orderId', body.id);"
                 ]
               }
@@ -2688,6 +3176,121 @@
           "id": "b4eec16a-76f9-5d6c-ab0e-b3659e0e47ed"
         },
         {
+          "name": "Set the invoice details",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Details saved\", () => pm.expect(body.billingName === 'Ana Silva' && body.billingTaxId === 'PT123456789').to.equal(true));",
+                  "pm.test(\"Total did not change\", () => pm.expect(body.total === 6000).to.equal(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"billingName\": \"Ana Silva\",\n  \"billingTaxId\": \"PT123456789\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "5242bc35-b52b-548a-9278-50f5f421e553"
+        },
+        {
+          "name": "Change another user's order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "const body = pm.response.json();",
+                  "pm.test('Error code is NOT_FOUND', () => pm.expect(body.error.code).to.equal('NOT_FOUND'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{organizerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"billingName\": \"Not Mine\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "41ac2be2-b1f0-556c-a8fa-0faf46527730"
+        },
+        {
           "name": "Cancel order",
           "event": [
             {
@@ -2770,6 +3373,63 @@
           },
           "response": [],
           "id": "ff0f9d35-f690-50f5-873e-432f28f11757"
+        },
+        {
+          "name": "Change a cancelled order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test('Error code is CONFLICT', () => pm.expect(body.error.code).to.equal('CONFLICT'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"billingName\": \"Too Late\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "eb8b8146-c66d-5daa-ba9d-73aaebf984af"
         },
         {
           "name": "Seats are available again",
@@ -3231,6 +3891,162 @@
           "id": "7cd5af7e-5e5d-5b0a-b669-866c98cdf402"
         },
         {
+          "name": "Describe the payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Description saved\", () => pm.expect(body.description === 'Birthday present').to.equal(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Birthday present\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "f85001ec-43f3-5d35-a93f-e5efebfb4bcd"
+        },
+        {
+          "name": "Change the amount of a payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Only the description can be changed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "60b248da-d783-5c82-abdd-765b62953473"
+        },
+        {
+          "name": "Delete a successful payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test('Error code is PAYMENT_NOT_DELETABLE', () => pm.expect(body.error.code).to.equal('PAYMENT_NOT_DELETABLE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "b0943f99-de34-51a0-8193-3dec5a50b04c"
+        },
+        {
           "name": "Get another user's payment",
           "event": [
             {
@@ -3339,7 +4155,8 @@
                 "exec": [
                   "pm.test('Status is 201', () => pm.response.to.have.status(201));",
                   "const body = pm.response.json();",
-                  "pm.test(\"It failed\", () => pm.expect(body.status === 'failed').to.equal(true));"
+                  "pm.test(\"It failed\", () => pm.expect(body.status === 'failed').to.equal(true));",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('failedPaymentId', body.id);"
                 ]
               }
             }
@@ -3486,6 +4303,47 @@
           },
           "response": [],
           "id": "247d80b0-4481-5069-9233-b25e6b2a8b2c"
+        },
+        {
+          "name": "Delete the failed payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{failedPaymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{failedPaymentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "ff9325ad-6049-541b-abe2-0bee96903901"
         }
       ],
       "id": "fe627550-bb72-58da-b39b-f7f1b4a57cbd"
@@ -3589,6 +4447,106 @@
           },
           "response": [],
           "id": "4918f3a9-65af-52d9-9b9b-0f53fdbdaae9"
+        },
+        {
+          "name": "Set who will use the ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Holder saved\", () => pm.expect(body.holderName === 'Rui Costa').to.equal(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/tickets/{{ticketCode}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tickets",
+                "{{ticketCode}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"holderName\": \"Rui Costa\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "1d0d4753-bd5f-5f63-a322-d8c233bcfa4c"
+        },
+        {
+          "name": "Delete a valid ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test('Error code is TICKET_STILL_VALID', () => pm.expect(body.error.code).to.equal('TICKET_STILL_VALID'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tickets/{{ticketCode}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tickets",
+                "{{ticketCode}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "ec9e6a1e-a8d9-5c24-bf3f-87c3d9be5ffd"
         },
         {
           "name": "Get ticket without a token",
@@ -3908,6 +4866,90 @@
           },
           "response": [],
           "id": "f0fd064d-f0b7-5337-9cbf-59db68284f53"
+        },
+        {
+          "name": "Delete the used ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tickets/{{ticketCode}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tickets",
+                "{{ticketCode}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "95e2cd32-41d3-5690-9579-90b82ae5874d"
+        },
+        {
+          "name": "The deleted ticket is gone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "const body = pm.response.json();",
+                  "pm.test('Error code is NOT_FOUND', () => pm.expect(body.error.code).to.equal('NOT_FOUND'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tickets/{{ticketCode}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tickets",
+                "{{ticketCode}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "23b11dd6-0143-5333-a3a4-addc3a953cfa"
         }
       ],
       "id": "be66393e-dc5f-5dc5-9f1e-69dd74a68780"
@@ -4378,7 +5420,7 @@
     },
     {
       "name": "8. Cancel the event",
-      "description": "Events publishes event.updated for everyone who holds seats. This also takes the demo event off sale.",
+      "description": "Events publishes event.updated for everyone who holds seats. Orders then cancels every order of the event, whatever its deadline, and Payments refunds the paid ones.",
       "item": [
         {
           "name": "Create order for the event",
@@ -4435,6 +5477,116 @@
           },
           "response": [],
           "id": "db350d1e-43ad-5371-916e-972e200b1356"
+        },
+        {
+          "name": "Pay it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"It succeeded\", () => pm.expect(body.status === 'succeeded').to.equal(true));",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('lastPaymentId', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": \"{{lastOrderId}}\",\n  \"cardNumber\": \"4242424242424242\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "id": "4ae03e4d-6383-5540-a84c-25dab8f89765"
+        },
+        {
+          "name": "It is confirmed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Another service does this after a RabbitMQ message: ask again until it is done (10 s at most)",
+                  "const attempt = Number(pm.collectionVariables.get('attempt') || 0) + 1;",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { /* not JSON yet */ }",
+                  "const ready = pm.response.code === 200 && Boolean(body.status === 'confirmed');",
+                  "if (!ready && attempt < 20) {",
+                  "  pm.collectionVariables.set('attempt', attempt);",
+                  "  pm.execution.setNextRequest(pm.info.requestId);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.unset('attempt');",
+                  "  pm.test('It is confirmed', () => pm.expect(ready).to.equal(true));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{lastOrderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{lastOrderId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "7daa9e90-affb-5ec9-beee-e54ef6885ae1"
         },
         {
           "name": "Move an event with reserved seats",
@@ -4669,20 +5821,32 @@
           "id": "3ba3e77f-6298-5139-be6f-ab1017efba69"
         },
         {
-          "name": "Cancel the last order",
+          "name": "The order was cancelled",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                  "// Another service does this after a RabbitMQ message: ask again until it is done (10 s at most)",
+                  "const attempt = Number(pm.collectionVariables.get('attempt') || 0) + 1;",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { /* not JSON yet */ }",
+                  "const ready = pm.response.code === 200 && Boolean(body.status === 'cancelled');",
+                  "if (!ready && attempt < 20) {",
+                  "  pm.collectionVariables.set('attempt', attempt);",
+                  "  pm.execution.setNextRequest(pm.info.requestId);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.unset('attempt');",
+                  "  pm.test('The order was cancelled', () => pm.expect(ready).to.equal(true));",
+                  "}"
                 ]
               }
             }
           ],
           "request": {
-            "method": "DELETE",
+            "method": "GET",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/orders/{{lastOrderId}}",
@@ -4707,7 +5871,60 @@
             }
           },
           "response": [],
-          "id": "1a3a6525-0761-5d38-9f0e-12791b80d77f"
+          "id": "8ccd2f6d-2e3e-5f1f-83a4-c9543a469135"
+        },
+        {
+          "name": "And refunded",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Another service does this after a RabbitMQ message: ask again until it is done (10 s at most)",
+                  "const attempt = Number(pm.collectionVariables.get('attempt') || 0) + 1;",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { /* not JSON yet */ }",
+                  "const ready = pm.response.code === 200 && Boolean(body.status === 'refunded');",
+                  "if (!ready && attempt < 20) {",
+                  "  pm.collectionVariables.set('attempt', attempt);",
+                  "  pm.execution.setNextRequest(pm.info.requestId);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.unset('attempt');",
+                  "  pm.test('And refunded', () => pm.expect(ready).to.equal(true));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{lastPaymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{lastPaymentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "id": "5a2b5dd1-8f68-54c2-9825-df628af37e20"
         }
       ],
       "id": "ff8c5d0d-5ba0-5439-b0fe-61c7bfb85d9f"

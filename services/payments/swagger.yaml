@@ -52,6 +52,16 @@ components:
           pattern: '^\d{12,19}$'
           description: Simulated card. Only the last 4 digits are stored. Never send a real card number.
           example: '4242424242424242'
+    PaymentUpdate:
+      type: object
+      required: [description]
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: Tickets for Ana's birthday
     Payment:
       type: object
       properties:
@@ -73,6 +83,9 @@ components:
         status:
           type: string
           enum: [succeeded, failed, refunded]
+        description:
+          type: string
+          description: Label set by the customer
         cardLast4:
           type: string
           example: "4242"

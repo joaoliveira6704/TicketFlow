@@ -11,6 +11,8 @@ type TicketStore interface {
 	FindByUserID(ctx context.Context, userID string) ([]models.Ticket, error)
 	FindByCode(ctx context.Context, code string) (*models.Ticket, error)
 	Validate(ctx context.Context, code string) (*models.Ticket, error)
+	SetHolder(ctx context.Context, code, userID, holderName string) (*models.Ticket, error)
+	Delete(ctx context.Context, code, userID string) error
 	IssueForOrder(ctx context.Context, messageID string, order models.ConfirmedOrder) error
 	CancelForOrder(ctx context.Context, messageID, orderID string) error
 	PublishPending(ctx context.Context, limit int, publish func(context.Context, models.Event) error) (int, error)
@@ -34,6 +36,16 @@ func (s *TicketService) GetByCode(ctx context.Context, code string) (*models.Tic
 
 func (s *TicketService) Validate(ctx context.Context, code string) (*models.Ticket, error) {
 	return s.store.Validate(ctx, code)
+}
+
+// SetHolder names who will use a valid ticket of userID.
+func (s *TicketService) SetHolder(ctx context.Context, code, userID, holderName string) (*models.Ticket, error) {
+	return s.store.SetHolder(ctx, code, userID, holderName)
+}
+
+// Delete removes a used or cancelled ticket of userID.
+func (s *TicketService) Delete(ctx context.Context, code, userID string) error {
+	return s.store.Delete(ctx, code, userID)
 }
 
 // IssueForOrder applies order.confirmed. messageID makes it safe to repeat.

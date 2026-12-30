@@ -26,6 +26,12 @@ func (f *fakeStore) Validate(ctx context.Context, code string) (*models.Ticket, 
 	return f.ticket, f.err
 }
 
+func (f *fakeStore) SetHolder(ctx context.Context, code, userID, holderName string) (*models.Ticket, error) {
+	return f.ticket, f.err
+}
+
+func (f *fakeStore) Delete(ctx context.Context, code, userID string) error { return f.err }
+
 func (f *fakeStore) IssueForOrder(ctx context.Context, messageID string, order models.ConfirmedOrder) error {
 	return f.err
 }

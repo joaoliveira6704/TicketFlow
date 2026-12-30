@@ -10,7 +10,7 @@ One topic exchange: `ticketflow.events`. Routing key = event name. Each consumer
 | `order.confirmed` | orders | tickets | Tickets issues the tickets |
 | `order.cancelled` | orders | payments, tickets, notifications | Payments refunds; Tickets cancels the order's tickets |
 | `tickets.issued` | tickets | notifications | Send tickets to the customer |
-| `event.updated` | events | notifications | Tell ticket holders the event changed |
+| `event.updated` | events | notifications, orders | Tell ticket holders the event changed. If it was cancelled, Orders cancels its orders |
 
 ## Message envelope
 
@@ -64,11 +64,13 @@ Orders consumes `payment.*` from the queue `orders` (dead-letter: `orders.dlq`):
 | `expired` or `cancelled` | keeps its status, publishes `order.cancelled` so Payments refunds it | ignored |
 | `confirmed` | ignored | ignored |
 
+It also consumes `event.updated`. With `status: cancelled`, every `pending` or `confirmed` order of the event becomes `cancelled`, whatever its cancellation deadline, and `order.cancelled` makes Payments refund the paid ones. Other statuses are ignored.
+
 Events are saved in the `outbox` table in the same transaction as the order, then published. Message `id`s and `orderId`s must be UUIDs.
 
 ## Rules
 
 - Consumers must be **idempotent**: the same message may arrive twice. Use `id` to skip duplicates.
-- Ack only after the work is saved. On error, nack and let it go to a dead-letter queue (`<queue>.dlq`).
+- Ack only after the work is saved. On error, retry for about 40 s (longer than a database failover), then nack and let it go to a dead-letter queue (`<queue>.dlq`). A message that can never work goes there at once.
 - Always forward `correlationId` into logs and into any message you publish as a result.
 - Adding a new event: add a row to the table above first.

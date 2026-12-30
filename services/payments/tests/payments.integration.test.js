@@ -38,6 +38,33 @@ describeIfMongo('payments API with MongoDB', () => {
     expect(res.status).toBe(404);
   });
 
+  test('PATCH changes only the description, and only for the owner', async () => {
+    const { id } = await paymentModel.create({ orderId, userId: 'u1', amount: 4500, status: 'succeeded' });
+    const patch = (user, body) => request(app).patch(`/api/payments/${id}`).set('X-User-Id', user).send(body);
+
+    const res = await patch('u1', { description: 'Birthday' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id, description: 'Birthday', amount: 4500, status: 'succeeded' });
+    expect((await patch('u1', { description: 'x', amount: 1 })).status).toBe(400);
+    expect((await patch('u2', { description: 'x' })).status).toBe(404);
+  });
+
+  test('DELETE removes failed payments only', async () => {
+    const paid = await paymentModel.create({ orderId, userId: 'u1', amount: 4500, status: 'succeeded' });
+    const failed = await paymentModel.create({ orderId, userId: 'u1', amount: 4500, status: 'failed' });
+    const event = { id: 'e1', type: 'payment.failed', occurredAt: new Date(), data: {} };
+    const unpublished = await paymentModel.create({
+      orderId, userId: 'u1', amount: 4500, status: 'failed', outbox: [event],
+    });
+    const remove = (id, user = 'u1') => request(app).delete(`/api/payments/${id}`).set('X-User-Id', user);
+
+    expect((await remove(failed.id, 'u2')).status).toBe(404);
+    expect((await remove(failed.id)).status).toBe(204);
+    expect((await remove(failed.id)).status).toBe(404);
+    expect((await remove(paid.id)).body.error.code).toBe('PAYMENT_NOT_DELETABLE');
+    expect((await remove(unpublished.id)).status).toBe(409); // its event would be lost
+  });
+
   test('the database rejects a second paid payment for the same order', async () => {
     await paymentModel.create({ orderId, userId: 'u1', amount: 4500, status: 'succeeded' });
     await expect(

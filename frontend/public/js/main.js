@@ -15,6 +15,7 @@ const TABS = [
   ['organizer', 'Organizer', staff],
   ['entrance', 'Entrance', staff],
   ['admin', 'Admin', (user) => user?.role === 'admin'],
+  ['account', 'Account', loggedIn],
 ];
 
 const view = document.querySelector('#view');

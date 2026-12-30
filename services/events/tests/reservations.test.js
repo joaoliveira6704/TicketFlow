@@ -160,3 +160,22 @@ describe('event.updated', () => {
     expect((await publishPending(async () => {})).published).toBe(1);
   });
 });
+
+describe('cancellation deadline', () => {
+  test('defaults to the start, and reservations return the one set by the organizer', async () => {
+    const event = await createEvent();
+    const type = await createTicketType(event.id);
+    const items = [{ ticketTypeId: type.id, quantity: 1 }];
+    expect(event.cancelUntil).toBeNull();
+    expect((await reserve(event.id, items)).body.cancelUntil).toBe(event.startsAt);
+
+    const patch = (cancelUntil) => api().patch(`/api/events/${event.id}`).set(organizer).send({ cancelUntil });
+    const cancelUntil = new Date(new Date(event.startsAt).getTime() - 48 * 3600 * 1000).toISOString();
+    expect((await patch(cancelUntil)).body.cancelUntil).toBe(cancelUntil); // allowed with sales
+    expect((await reserve(event.id, items)).body.cancelUntil).toBe(cancelUntil);
+
+    const late = new Date(new Date(event.startsAt).getTime() + 1000).toISOString();
+    expect((await patch(late)).body.error.code).toBe('INVALID_DATES');
+    expect((await patch(null)).body.cancelUntil).toBeNull();
+  });
+});

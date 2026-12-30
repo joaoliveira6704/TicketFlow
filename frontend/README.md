@@ -13,6 +13,7 @@ A small web app to try every TicketFlow service by hand. Plain HTML, CSS and Jav
 | Organizer | organizer, admin | Events (REST), Orders (stats) |
 | Entrance | organizer, admin | Tickets (validate) |
 | Admin | admin | Users, Events (venues) |
+| Account | logged in | Users (change name, delete account) |
 
 The **Requests** panel lists each API call with its status, duration and correlation id. Search for that id in the logs of any service:
 

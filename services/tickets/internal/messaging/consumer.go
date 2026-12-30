@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -26,10 +27,14 @@ const (
 // errInvalidMessage marks a message that can never be processed.
 var errInvalidMessage = errors.New("invalid message")
 
+// retryDelays are the waits before trying a message again. Together they are longer
+// than a database failover (about 20 s), so messages don't end in the dead-letter queue.
+var retryDelays = []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second}
+
 // handleDelivery acks only after the change is saved. A message that can never
-// work goes to the dead-letter queue; other failures are retried once first.
+// work goes to the dead-letter queue; other failures are retried first.
 func handleDelivery(ctx context.Context, service Service, delivery amqp.Delivery) {
-	err := handleMessage(ctx, service, delivery.Body)
+	err := handleWithRetries(ctx, service, delivery)
 	if err == nil {
 		if err := delivery.Ack(false); err != nil {
 			log.Error().Err(err).Msg("could not ack message")
@@ -40,12 +45,33 @@ func handleDelivery(ctx context.Context, service Service, delivery amqp.Delivery
 		return // shutting down: not acked, so RabbitMQ delivers it again
 	}
 
-	requeue := !errors.Is(err, errInvalidMessage) && !delivery.Redelivered
+	requeue := !isPermanent(err) && !delivery.Redelivered
 	log.Error().Err(err).Str("correlationId", delivery.CorrelationId).Str("eventType", delivery.RoutingKey).
 		Bool("retry", requeue).Msg("could not process message")
 	if err := delivery.Nack(false, requeue); err != nil {
 		log.Error().Err(err).Msg("could not nack message")
 	}
+}
+
+func handleWithRetries(ctx context.Context, service Service, delivery amqp.Delivery) error {
+	for attempt := 0; ; attempt++ {
+		err := handleMessage(ctx, service, delivery.Body)
+		if err == nil || isPermanent(err) || attempt == len(retryDelays) {
+			return err
+		}
+		log.Warn().Err(err).Str("correlationId", delivery.CorrelationId).Str("eventType", delivery.RoutingKey).
+			Stringer("retryIn", retryDelays[attempt]).Msg("message failed, will try again")
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryDelays[attempt]):
+		}
+	}
+}
+
+// isPermanent reports whether trying again can't help.
+func isPermanent(err error) bool {
+	return errors.Is(err, errInvalidMessage)
 }
 
 func handleMessage(ctx context.Context, service Service, body []byte) error {

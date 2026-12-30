@@ -1,0 +1,45 @@
+# The node name, its addresses and the passwords come from PATRONI_* variables
+# (see docker-stack.yml).
+scope: ticketflow
+
+restapi:
+  listen: 0.0.0.0:8008
+
+etcd3:
+  hosts: etcd-1:2379,etcd-2:2379,etcd-3:2379
+
+bootstrap:
+  dcs:
+    # A dead primary is replaced after at most ttl seconds
+    ttl: 20
+    loop_wait: 5
+    retry_timeout: 5
+    # A commit waits for a replica, so a failover loses no confirmed order.
+    # With no replica left, the primary goes on alone instead of stopping.
+    synchronous_mode: true
+    postgresql:
+      use_pg_rewind: true
+      parameters:
+        max_connections: 200
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+    - auth-host: scram-sha-256
+    - auth-local: trust
+  # Runs once, on the first primary
+  post_bootstrap: /usr/local/bin/create-databases.sh
+
+postgresql:
+  listen: 0.0.0.0:5432
+  data_dir: /var/lib/postgresql/data/pgdata
+  bin_dir: /usr/lib/postgresql/17/bin
+  pgpass: /tmp/pgpass
+  # Copy the primary at once. By default a new replica first waits minutes for a checkpoint
+  basebackup:
+    - checkpoint: fast
+  parameters:
+    password_encryption: scram-sha-256
+  pg_hba:
+    - local all all trust
+    - host replication replicator all scram-sha-256
+    - host all all all scram-sha-256

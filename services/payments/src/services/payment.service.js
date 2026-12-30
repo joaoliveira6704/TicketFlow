@@ -22,6 +22,23 @@ export async function getForUser(id, user) {
   return payment;
 }
 
+/** Only the description: amount, order and status never come from a client. */
+export async function updatePayment(id, { description }, user) {
+  await getForUser(id, user);
+  const payment = await paymentModel.updateDescription(id, description);
+  if (!payment) throw notFound('PAYMENT_NOT_FOUND', 'Payment not found');
+  return payment;
+}
+
+/** Payments that moved money are financial records, so only failed attempts can go. */
+export async function deletePayment(id, user) {
+  await getForUser(id, user);
+  if (!(await paymentModel.removeFailed(id))) {
+    throw conflict('PAYMENT_NOT_DELETABLE', 'Only failed payments can be deleted');
+  }
+  logger.info({ paymentId: id }, 'failed payment deleted');
+}
+
 const alreadyPaid = () => conflict('ORDER_ALREADY_PAID', 'This order is already paid');
 
 function assertPayable(order) {

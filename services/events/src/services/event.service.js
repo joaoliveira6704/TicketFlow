@@ -83,6 +83,7 @@ export async function createEvent(data, user) {
 
   await assertVenueExists(data.venueId);
   assertValidDates(data.startsAt, data.endsAt);
+  assertValidCancelUntil(data.cancelUntil, data.startsAt);
   await assertVenueFree(data.venueId, data.startsAt);
 
   return withBookingGuard(() => eventModel.create({ ...data, organizerId: user.id }));
@@ -121,6 +122,11 @@ export async function updateEvent(id, changes, user, correlationId = randomUUID(
     if (changes.venueId !== undefined) await assertVenueFits(next.venueId, event.id);
     assertValidDates(next.startsAt, next.endsAt);
     await assertVenueFree(next.venueId, next.startsAt, event.id);
+  }
+
+  if (scheduleChanged || changes.cancelUntil !== undefined) {
+    const cancelUntil = changes.cancelUntil === undefined ? event.cancelUntil : changes.cancelUntil;
+    assertValidCancelUntil(cancelUntil, next.startsAt);
   }
 
   // Rule: an event can only be published while it hasn't started
@@ -191,6 +197,13 @@ function assertValidDates(startsAt, endsAt) {
   const end = new Date(endsAt);
   if (start <= new Date()) throw badRequest('INVALID_DATES', 'startsAt must be in the future');
   if (end <= start) throw badRequest('INVALID_DATES', 'endsAt must be after startsAt');
+}
+
+// Rule: the cancellation deadline can't be after the start. Without one, it is the start.
+function assertValidCancelUntil(cancelUntil, startsAt) {
+  if (cancelUntil && new Date(cancelUntil) > new Date(startsAt)) {
+    throw badRequest('INVALID_DATES', 'cancelUntil must not be after startsAt');
+  }
 }
 
 async function assertVenueExists(venueId) {
