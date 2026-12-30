@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TicketFlow</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script src="vendor/qrcode.js" defer></script>
+    <script src="js/main.js" type="module"></script>
+  </head>
+  <body>
+    <header>
+      <strong class="brand">TicketFlow</strong>
+      <nav id="tabs" aria-label="Sections"></nav>
+      <div id="session"></div>
+    </header>
+    <main id="view"></main>
+    <div id="toasts" role="status" aria-live="polite"></div>
+    <details id="log">
+      <summary>Requests <span id="log-count">0</span></summary>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Request</th><th>Status</th><th>ms</th><th>Correlation id</th></tr>
+          </thead>
+          <tbody id="log-rows"></tbody>
+        </table>
+      </div>
+    </details>
+  </body>
+</html>

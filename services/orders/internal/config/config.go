@@ -7,6 +7,7 @@ type Config struct {
 	Port        string
 	DatabaseURL string
 	RabbitMQURL string
+	EventsURL   string
 	JWTSecret   string
 	LogLevel    string
 }
@@ -17,6 +18,7 @@ func Load() Config {
 		Port:        getEnv("PORT", "8080"),
 		DatabaseURL: getEnv("DATABASE_URL", ""),
 		RabbitMQURL: getEnv("RABBITMQ_URL", ""),
+		EventsURL:   getEnv("EVENTS_URL", "http://events:3000"),
 		JWTSecret:   getEnv("JWT_SECRET", ""),
 		LogLevel:    getEnv("LOG_LEVEL", "info"),
 	}

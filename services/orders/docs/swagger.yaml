@@ -9,13 +9,14 @@ info:
     Reservations and orders of the TicketFlow platform.
 
     **Who is calling.** The API Gateway (Traefik) validates the JWT and passes the caller in two headers:
-    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Until the gateway is in place,
-    send them yourself. Every endpoint here requires `X-User-Id`; the sales stats require an organizer or admin role.
+    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Through
+    the gateway, click **Authorize** and paste a token: Traefik sets the headers itself. Only fill them in when
+    calling the service port directly. Every endpoint here requires `X-User-Id`; the sales stats require an organizer or admin role.
 
     **Errors** always have the same body: `{ "error": { "code": "NOT_FOUND", "message": "..." } }`.
 
     **Order lifecycle:** `pending → confirmed | cancelled | expired`, and `confirmed → cancelled`. A pending order expires after 10 minutes;
-    a background worker marks it `expired` and releases its seats.
+    a background worker marks it `expired`. Cancelled and expired orders give their seats back to Events.
 
     **Payments** change the order through RabbitMQ, so it takes a moment: `payment.succeeded` confirms it and
     `payment.failed` cancels it. If a payment arrives for an order that already expired or was cancelled,
@@ -28,6 +29,10 @@ tags:
     description: Reservations made by customers.
   - name: Health
     description: Used by Docker / Swarm to check the service is alive.
+
+security:
+  - bearerAuth: []
+  - {}
 
 paths:
   /api/orders:
@@ -60,8 +65,8 @@ paths:
       tags: [Orders]
       summary: Create a pending order
       description: |
-        Reserves the requested quantity for 10 minutes. `unitPrice` is sent by the client for now;
-        once Orders calls Events it will come from the ticket type.
+        Reserves the seats in Events for 10 minutes, all or nothing. The prices come from the ticket types,
+        never from the client.
       parameters:
         - $ref: '#/components/parameters/UserId'
       requestBody:
@@ -75,7 +80,6 @@ paths:
               items:
                 - ticketTypeId: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb
                   quantity: 1
-                  unitPrice: 2500
       responses:
         '201':
           description: Order created
@@ -92,6 +96,24 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: "`TICKET_TYPE_NOT_FOUND`: the event has no such ticket type"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: "`SOLD_OUT` or `EVENT_NOT_ON_SALE`"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: "`EVENTS_UNAVAILABLE`: Events could not be reached, no seats were kept"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /api/orders/stats:
     get:
@@ -183,11 +205,18 @@ paths:
                 $ref: '#/components/schemas/Health'
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token from POST /api/users/auth/login. Checked by the gateway, not by this service.
+
   parameters:
     UserId:
       name: X-User-Id
       in: header
-      required: true
+      required: false
       description: Caller id, set by Traefik forwardAuth
       schema:
         type: string
@@ -195,7 +224,7 @@ components:
     UserRole:
       name: X-User-Role
       in: header
-      required: true
+      required: false
       description: Caller role, set by Traefik forwardAuth
       schema:
         type: string
@@ -313,11 +342,6 @@ components:
           type: integer
           minimum: 1
           maximum: 10
-        unitPrice:
-          type: integer
-          format: int64
-          minimum: 0
-          description: Unit price in cents (temporary until Events owns ticket types)
 
     EventStats:
       type: object

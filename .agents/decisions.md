@@ -4,6 +4,11 @@ Short log of architecture decisions. Newest first. Add a row before changing the
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-12-30 | Demo frontend in plain HTML/CSS/JS on nginx (`frontend/`), behind Traefik at `/`. *To be confirmed by the team* | Lets us show every service in the defense without Postman; no framework or build step to maintain |
+| 2026-12-30 | Traefik retries requests that never reached a replica (`retry`, 1 s dial timeout) | Without it, requests sent to a replica that had just died hung until Swarm discovery removed it |
+| 2026-12-30 | Events owns ticket types, prices and seats; Orders reserves over REST and releases through a saved, retried `seat_releases` row | One atomic `UPDATE` prevents overselling, prices can't be set by the client, and a crash can't lose seats |
+| 2026-12-30 | GraphQL with Apollo Server 6, which needs Node.js 22.18+ (CI moved from 20 to 22) | It is the version whose Express 5 integration is maintained |
+| 2026-12-30 | Tickets endpoints need a login; only organizers and admins validate | Anyone could read or use up another person's ticket |
 | 2026-12-29 | Customers can cancel paid orders and are refunded | RF12 and RF14: without it a refund only happened when a payment arrived late |
 | 2026-12-29 | Payments, Orders and Tickets save their events with the data they describe (outbox) and publish them from there | Saving and publishing are not atomic: a crash in between would, for example, charge the customer without confirming the order |
 | 2026-12-29 | `forwardAuth` lets requests with no token through as anonymous (200, no identity headers); bad or expired tokens get 401 | Visitors can browse events without logging in. Safe because Traefik replaces `X-User-*` with what verify returns, so clients cannot fake them; each service decides what anonymous callers may do |

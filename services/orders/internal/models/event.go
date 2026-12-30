@@ -188,7 +188,7 @@ func lockOrder(ctx context.Context, tx pgx.Tx, id string) (*Order, error) {
 }
 
 // transition changes the status of a locked order and, unless eventType is
-// empty, saves the event that announces it.
+// empty, saves the event that announces it. A cancelled order gives its seats back.
 func transition(ctx context.Context, tx pgx.Tx, order *Order, status OrderStatus, eventType string) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE orders SET status = $2, updated_at = now() WHERE id = $1::uuid`, order.ID, string(status))
@@ -196,6 +196,14 @@ func transition(ctx context.Context, tx pgx.Tx, order *Order, status OrderStatus
 		return fmt.Errorf("set order %s: %w", status, err)
 	}
 	order.Status = status
+	if status == OrderCancelled {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO seat_releases (order_id, correlation_id) VALUES ($1::uuid, $2)
+			ON CONFLICT (order_id) DO NOTHING`, order.ID, correlation.ID(ctx))
+		if err != nil {
+			return fmt.Errorf("plan seat release: %w", err)
+		}
+	}
 	if eventType == "" {
 		return nil
 	}

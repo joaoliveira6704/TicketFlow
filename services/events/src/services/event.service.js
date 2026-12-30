@@ -1,6 +1,8 @@
 // Business rules for events. No SQL (models) and no req/res (controllers).
 import * as eventModel from '../models/event.model.js';
 import * as venueModel from '../models/venue.model.js';
+import * as ticketTypeModel from '../models/ticketType.model.js';
+import { randomUUID } from 'node:crypto';
 import {
   badRequest, forbidden, notFound, conflict, unauthorized,
 } from '../utils/errors.js';
@@ -62,6 +64,14 @@ export async function getEvent(id, user) {
   return event;
 }
 
+/** The event, if the caller may change it (its organizer or an admin). */
+export async function getManagedEvent(id, user) {
+  assertAuthenticated(user);
+  const event = await getEvent(id, user);
+  assertCanManage(event, user);
+  return event;
+}
+
 // ---------- writes ----------
 
 export async function createEvent(data, user) {
@@ -83,11 +93,10 @@ export async function createEvent(data, user) {
  * @param {string} id
  * @param {object} changes validated fields from the controller
  * @param {{ id?: string, role: string }} user
+ * @param {string} [correlationId] forwarded to the event.updated message
  */
-export async function updateEvent(id, changes, user) {
-  assertAuthenticated(user);
-  const event = await getEvent(id, user);
-  assertCanManage(event, user);
+export async function updateEvent(id, changes, user, correlationId = randomUUID()) {
+  const event = await getManagedEvent(id, user);
 
   // Rule: finished and cancelled events are final
   if (!TRANSITIONS[event.status].length) {
@@ -109,11 +118,7 @@ export async function updateEvent(id, changes, user) {
   };
 
   if (scheduleChanged) {
-    // Rule: once published, date/venue can't change after the first sale
-    if (event.status === 'published' && (await hasSales(event.id))) {
-      throw conflict('EVENT_HAS_SALES', 'Dates and venue can\'t change after tickets were sold');
-    }
-    if (changes.venueId !== undefined) await assertVenueExists(next.venueId);
+    if (changes.venueId !== undefined) await assertVenueFits(next.venueId, event.id);
     assertValidDates(next.startsAt, next.endsAt);
     await assertVenueFree(next.venueId, next.startsAt, event.id);
   }
@@ -123,18 +128,20 @@ export async function updateEvent(id, changes, user) {
     throw conflict('EVENT_ALREADY_STARTED', 'Events that already started can\'t be published');
   }
 
-  const updated = await withBookingGuard(() => eventModel.update(id, changes));
-
-  if (scheduleChanged || statusChanged) {
-    // TODO(later): publish 'event.updated' to RabbitMQ so Notifications warns ticket holders
-  }
+  // Ticket holders of a published event are told about it (a draft has none)
+  const announce = event.status === 'published' && (scheduleChanged || statusChanged)
+    ? correlationId : undefined;
+  const updated = await withBookingGuard(() => eventModel.update(id, changes, {
+    onlyWithoutSales: scheduleChanged,
+    announce,
+  }));
+  // Rule: date/venue can't change once seats are reserved or sold
+  if (!updated) throw conflict('EVENT_HAS_SALES', 'Dates and venue can\'t change after tickets were sold');
   return updated;
 }
 
 export async function deleteEvent(id, user) {
-  assertAuthenticated(user);
-  const event = await getEvent(id, user);
-  assertCanManage(event, user);
+  const event = await getManagedEvent(id, user);
 
   // Rule: only drafts can be deleted; published events must be cancelled instead
   if (event.status !== 'draft') {
@@ -148,9 +155,7 @@ export async function deleteEvent(id, user) {
  * @returns {Promise<string[]>} ids of the finished events
  */
 export async function finishPastEvents() {
-  const ids = await eventModel.finishPast();
-  // TODO(later): publish 'event.updated' for each finished event if Notifications needs it
-  return ids;
+  return eventModel.finishPast();
 }
 
 // ---------- helpers ----------
@@ -160,15 +165,6 @@ export function canViewEvent(event, user) {
   if (PUBLIC_STATUSES.includes(event.status)) return true;
   if (user?.role === 'admin') return true;
   return Boolean(user?.id) && event.organizerId === user.id;
-}
-
-/**
- * Has any ticket been sold for this event?
- * TODO(later): sales are owned by Orders/Tickets. Ask Orders over REST or keep a local
- * counter updated from RabbitMQ events. Until then, nothing counts as sold.
- */
-async function hasSales(eventId) { // eslint-disable-line no-unused-vars
-  return false;
 }
 
 function assertAuthenticated(user) {
@@ -200,6 +196,16 @@ function assertValidDates(startsAt, endsAt) {
 async function assertVenueExists(venueId) {
   const venue = await venueModel.findById(venueId);
   if (!venue) throw badRequest('VENUE_NOT_FOUND', `Venue ${venueId} not found`);
+}
+
+// Rule: a new venue must have room for the ticket types the event already has
+async function assertVenueFits(venueId, eventId) {
+  const venue = await venueModel.findById(venueId);
+  if (!venue) throw badRequest('VENUE_NOT_FOUND', `Venue ${venueId} not found`);
+  const seats = await ticketTypeModel.totalCapacity(eventId);
+  if (seats > venue.capacity) {
+    throw conflict('VENUE_CAPACITY_EXCEEDED', `The event has ${seats} seats but the venue only holds ${venue.capacity}`);
+  }
 }
 
 // Rule: one active (draft/published) event per venue per day

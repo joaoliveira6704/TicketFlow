@@ -1,23 +1,18 @@
 # events
 
-To install dependencies:
+Venues, events, ticket types, seat reservations and GraphQL. Node.js + Express + Apollo Server, PostgreSQL.
 
 ```bash
-bun install
+npm install
+npm run dev      # needs PostgreSQL; see .env.example
+
+# the tests empty the database they use: never point them at the demo one
+docker run -d --rm --name events-test-db -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:17-alpine
+DATABASE_URL=postgres://test:test@localhost:55432/test npm test
 ```
 
-To run:
-
-```bash
-bun run index.ts
-```
-
-To type check:
-
-```bash
-bun check
-```
-
-Run `bun fmt` to format the code.
-
-This project was created using `bun init` in bun v1.4.4. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
+| Path | What |
+| --- | --- |
+| `/api/events`, `/api/events/venues`, `/api/events/{id}/ticket-types` | REST (see `swagger.yaml`) |
+| `/api/events/graphql` | GraphQL: queries only. Open it in a browser for the sandbox |
+| `/internal/reservations` | Used by Orders to take and give back seats. Not routed by the gateway |

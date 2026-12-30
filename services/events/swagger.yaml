@@ -6,11 +6,12 @@ info:
   title: TicketFlow Events API
   version: 1.0.0
   description: |
-    Venues and events of the TicketFlow platform.
+    Venues, events and ticket types of the TicketFlow platform.
 
     **Who is calling.** The API Gateway (Traefik) validates the JWT and passes the caller in two headers:
-    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Until the gateway is in place,
-    send them yourself. Without `X-User-Role` the caller is treated as an anonymous customer.
+    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Through
+    the gateway, click **Authorize** and paste a token: Traefik sets the headers itself. Only fill them in when
+    calling the service port directly. Without `X-User-Role` the caller is treated as an anonymous customer.
 
     **Errors** always have the same body: `{ "error": { "code": "VENUE_BOOKED", "message": "..." } }`.
 
@@ -24,8 +25,18 @@ tags:
     description: Places where events happen. Managed by admins.
   - name: Events
     description: Events created by organizers. One event per venue per day.
+  - name: Ticket types
+    description: Price and seats of each kind of ticket.
+  - name: GraphQL
+    description: Event, venue and availability in one query.
+  - name: Internal
+    description: Called by Orders inside the Docker network. The gateway does not route these.
   - name: Health
     description: Used by Docker / Swarm to check the service is alive.
+
+security:
+  - bearerAuth: []
+  - {}
 
 paths:
   /api/events/venues:
@@ -261,7 +272,8 @@ paths:
       description: |
         Send only the fields to change.
         - Text fields (title, description, category) can change while the event is draft or published.
-        - Dates and venue can change only until the first ticket is sold (`EVENT_HAS_SALES`).
+        - Dates and venue can change only while no seats are reserved or sold (`EVENT_HAS_SALES`).
+        - Cancelling, or moving a published event, publishes `event.updated` for the customers who hold seats.
         - `status`: `draft → published` (only before it starts), `published → cancelled`. Anything else is
           `INVALID_STATUS_TRANSITION`.
         - Finished and cancelled events can't be changed (`EVENT_CLOSED`).
@@ -303,6 +315,211 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/events/{id}/ticket-types:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Ticket types]
+      summary: List the ticket types of an event
+      description: Visible to whoever can see the event. Sorted by price.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '200':
+          description: The ticket types, with the seats still available
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TicketType' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Ticket types]
+      summary: Create a ticket type (the event's organizer or admin)
+      description: |
+        `price` is in cents. All ticket types of an event together can't have more seats than the venue
+        (`VENUE_CAPACITY_EXCEEDED`), and names are unique per event (`TICKET_TYPE_EXISTS`).
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TicketTypeCreate' }
+            example: { name: General, price: 2500, capacity: 500 }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketType' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/events/{id}/ticket-types/{ticketTypeId}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/TicketTypeId'
+    get:
+      tags: [Ticket types]
+      summary: Get a ticket type
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '200':
+          description: The ticket type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketType' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Ticket types]
+      summary: Update a ticket type (the event's organizer or admin)
+      description: |
+        A new price only affects future orders. The capacity can't go below the seats already reserved
+        (`CAPACITY_BELOW_RESERVED`).
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TicketTypeUpdate' }
+            example: { price: 3000 }
+      responses:
+        '200':
+          description: The updated ticket type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketType' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Ticket types]
+      summary: Delete a ticket type (the event's organizer or admin)
+      description: Refused with `TICKET_TYPE_IN_USE` once it was ordered.
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/events/graphql:
+    post:
+      tags: [GraphQL]
+      summary: GraphQL endpoint (queries only)
+      description: |
+        Queries: `events`, `event`, `venues`, `venue`. Same visibility rules as REST. Open this URL in a browser
+        to explore the schema. Business errors answer 200 with an `errors` array, as usual in GraphQL.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string }
+                variables: { type: object, additionalProperties: true }
+            example:
+              query: 'query ($id: ID!) { event(id: $id) { title venue { name city } ticketTypes { name price availableSeats } } }'
+              variables: { id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa }
+      responses:
+        '200':
+          description: The GraphQL response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object, nullable: true, additionalProperties: true }
+                  errors: { type: array, items: { type: object } }
+        '400': { description: The query is not valid GraphQL }
+
+  /internal/reservations:
+    post:
+      tags: [Internal]
+      summary: Take the seats of an order (Orders only)
+      description: |
+        All or nothing. Repeating an `orderId` returns the first reservation. Not reachable through the gateway.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, eventId, userId, items]
+              properties:
+                orderId: { type: string, format: uuid }
+                eventId: { type: string, format: uuid }
+                userId: { type: string, format: uuid }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [ticketTypeId, quantity]
+                    properties:
+                      ticketTypeId: { type: string, format: uuid }
+                      quantity: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        '201':
+          description: Seats taken, with the price of each item
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orderId: { type: string, format: uuid }
+                  eventId: { type: string, format: uuid }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ticketTypeId: { type: string, format: uuid }
+                        quantity: { type: integer }
+                        unitPrice: { type: integer, description: Cents }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /internal/reservations/{orderId}:
+    delete:
+      tags: [Internal]
+      summary: Give the seats of an order back (Orders only)
+      description: Safe to repeat. Also blocks a reservation of the same order that arrives later.
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Released (or nothing to release) }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
   /health:
     get:
       tags: [Health]
@@ -318,9 +535,21 @@ paths:
                   status: { type: string, example: ok }
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token from POST /api/users/auth/login. Checked by the gateway, not by this service.
+
   parameters:
     Id:
       name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TicketTypeId:
+      name: ticketTypeId
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -332,7 +561,7 @@ components:
     UserIdRequired:
       name: X-User-Id
       in: header
-      required: true
+      required: false
       description: The caller's user id (set by the gateway). Missing → 401 `UNAUTHENTICATED`.
       schema: { type: string, format: uuid }
     UserRole:
@@ -450,6 +679,34 @@ components:
           enum: [published, cancelled]
           description: Publish a draft or cancel a published event
 
+    TicketType:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        eventId: { type: string, format: uuid }
+        name: { type: string, example: General }
+        price: { type: integer, minimum: 0, description: Cents, example: 2500 }
+        capacity: { type: integer, minimum: 1, example: 500 }
+        availableSeats: { type: integer, minimum: 0, example: 498 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    TicketTypeCreate:
+      type: object
+      additionalProperties: false
+      required: [name, price, capacity]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        price: { type: integer, minimum: 0, description: Cents }
+        capacity: { type: integer, minimum: 1 }
+    TicketTypeUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        price: { type: integer, minimum: 0, description: Cents }
+        capacity: { type: integer, minimum: 1 }
+
     Availability:
       type: object
       properties:
@@ -510,6 +767,8 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
           examples:
             VENUE_BOOKED: { value: { error: { code: VENUE_BOOKED, message: The venue already has an event on that day, details: { eventId: 0b6a2f9e-8d1c-4c5e-9a3b-2f1d7e6c5b4a, title: Jazz Night, date: '2027-03-14' } } } }
+            SOLD_OUT: { value: { error: { code: SOLD_OUT, message: Not enough seats available } } }
+            VENUE_CAPACITY_EXCEEDED: { value: { error: { code: VENUE_CAPACITY_EXCEEDED, message: The venue only has 40 seats left for this event } } }
             VENUE_IN_USE: { value: { error: { code: VENUE_IN_USE, message: Venue is used by 2 event(s) } } }
             EVENT_CLOSED: { value: { error: { code: EVENT_CLOSED, message: Event is cancelled and can't be changed } } }
             EVENT_HAS_SALES: { value: { error: { code: EVENT_HAS_SALES, message: Dates and venue can't change after tickets were sold } } }

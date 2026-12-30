@@ -5,16 +5,20 @@ package correlation
 import (
 	"context"
 	"crypto/rand"
+
+	"github.com/rs/zerolog/log"
 )
 
 type contextKey struct{}
 
-// With returns a context carrying id, or a new id when it is empty.
+// With returns a context carrying id, or a new id when it is empty. Every line
+// logged with log.Ctx(ctx) then has the correlationId.
 func With(ctx context.Context, id string) context.Context {
 	if id == "" {
 		id = rand.Text()
 	}
-	return context.WithValue(ctx, contextKey{}, id)
+	logger := log.With().Str("correlationId", id).Logger()
+	return context.WithValue(logger.WithContext(ctx), contextKey{}, id)
 }
 
 // ID returns the correlation id in ctx, or an empty string.

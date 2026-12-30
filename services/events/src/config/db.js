@@ -19,3 +19,24 @@ export const pool = new Pool({
 export function query(text, params = []) {
   return pool.query(text, params);
 }
+
+/**
+ * Runs `work` in a transaction: commits when it resolves, rolls back when it throws.
+ * @template T
+ * @param {(client: import('pg').PoolClient) => Promise<T>} work
+ * @returns {Promise<T>}
+ */
+export async function withTransaction(work) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}

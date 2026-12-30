@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    C[Client / Postman] -->|HTTPS + JWT| GW[API Gateway - Traefik]
+    C[Frontend / Postman] -->|HTTP + JWT| GW[API Gateway - Traefik]
     GW --> U[Users]
     GW --> E[Events]
     GW --> O[Orders]
@@ -28,7 +28,8 @@ flowchart LR
 ## Infrastructure
 
 - **Docker Swarm**: all components run as Swarm services on an overlay network.
-- **Traefik**: at least 2 replicas; discovers services from Swarm labels, so scaling needs no config change.
+- **Traefik**: at least 2 replicas; discovers services from Swarm labels, so scaling needs no config change. A `retry` middleware on the entrypoint (1 s dial timeout) sends a request to another replica when one has just died.
+- **Frontend**: static files on nginx, served at `/` by the same gateway, so no CORS.
 - **RabbitMQ**: durable queues, manual acks, so messages survive a consumer restart.
 - **Databases**: PostgreSQL (Users, Events, Orders, Tickets) and MongoDB (Payments, Notifications). Each in its own Swarm service with a volume.
 - **Health checks**: every service exposes `GET /health`; Swarm restarts unhealthy containers.

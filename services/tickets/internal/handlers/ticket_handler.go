@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/middlewares"
 	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/models"
 	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/services"
 )
@@ -19,13 +20,7 @@ func NewTicketHandler(s *services.TicketService) *TicketHandler {
 }
 
 func (h *TicketHandler) ListMine(c *gin.Context) {
-	userID := c.GetHeader("X-User-Id")
-	if userID == "" {
-		writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "Missing user identity")
-		return
-	}
-
-	tickets, err := h.service.ListByUser(c.Request.Context(), userID)
+	tickets, err := h.service.ListByUser(c.Request.Context(), c.GetString(middlewares.UserIDKey))
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, "INTERNAL", "Internal server error")
 		return
@@ -34,8 +29,13 @@ func (h *TicketHandler) ListMine(c *gin.Context) {
 	c.JSON(http.StatusOK, tickets)
 }
 
+// GetByCode answers the owner of the ticket and the staff. Anyone else gets a
+// 404, so the endpoint does not reveal which codes exist.
 func (h *TicketHandler) GetByCode(c *gin.Context) {
 	ticket, err := h.service.GetByCode(c.Request.Context(), c.Param("code"))
+	if err == nil && ticket.UserID != c.GetString(middlewares.UserIDKey) && !isStaff(c) {
+		err = models.ErrNotFound
+	}
 	if err != nil {
 		if errors.Is(err, models.ErrNotFound) {
 			writeError(c, http.StatusNotFound, "NOT_FOUND", "Ticket not found")
@@ -48,7 +48,13 @@ func (h *TicketHandler) GetByCode(c *gin.Context) {
 	c.JSON(http.StatusOK, ticket)
 }
 
+// Validate is for the entrance: customers can't mark tickets as used.
 func (h *TicketHandler) Validate(c *gin.Context) {
+	if !isStaff(c) {
+		writeError(c, http.StatusForbidden, "FORBIDDEN", "Only organizers can validate tickets")
+		return
+	}
+
 	ticket, err := h.service.Validate(c.Request.Context(), c.Param("code"))
 	if err != nil {
 		switch {
@@ -63,6 +69,11 @@ func (h *TicketHandler) Validate(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, ticket)
+}
+
+func isStaff(c *gin.Context) bool {
+	role := c.GetString(middlewares.UserRoleKey)
+	return role == "organizer" || role == "admin"
 }
 
 func writeError(c *gin.Context, status int, code, message string) {

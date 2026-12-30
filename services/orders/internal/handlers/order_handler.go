@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
 
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/middlewares"
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/models"
@@ -65,7 +66,6 @@ func (h *OrderHandler) Create(c *gin.Context) {
 		input.Items = append(input.Items, services.CreateItemInput{
 			TicketTypeID: item.TicketTypeID,
 			Quantity:     item.Quantity,
-			UnitPrice:    item.UnitPrice,
 		})
 	}
 
@@ -132,7 +132,17 @@ func writeServiceError(c *gin.Context, err error) {
 		writeError(c, http.StatusNotFound, "NOT_FOUND", "Order not found")
 	case errors.Is(err, models.ErrConflict):
 		writeError(c, http.StatusConflict, "CONFLICT", "Only pending or confirmed orders can be cancelled")
+	case errors.Is(err, models.ErrSoldOut):
+		writeError(c, http.StatusConflict, "SOLD_OUT", "Not enough seats available")
+	case errors.Is(err, models.ErrEventNotOnSale):
+		writeError(c, http.StatusConflict, "EVENT_NOT_ON_SALE", "The event does not exist or is not on sale")
+	case errors.Is(err, models.ErrTicketTypeNotFound):
+		writeError(c, http.StatusNotFound, "TICKET_TYPE_NOT_FOUND", "Ticket type not found in this event")
+	case errors.Is(err, models.ErrEventsUnavailable):
+		log.Ctx(c.Request.Context()).Error().Err(err).Msg("could not reserve seats")
+		writeError(c, http.StatusServiceUnavailable, "EVENTS_UNAVAILABLE", "Events service is unavailable, try again later")
 	default:
+		log.Ctx(c.Request.Context()).Error().Err(err).Msg("unhandled error")
 		writeError(c, http.StatusInternalServerError, "INTERNAL", "Internal server error")
 	}
 }

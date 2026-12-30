@@ -13,4 +13,8 @@ ENV NODE_ENV=production
 USER node
 EXPOSE 3000
 
+# Used by Docker Compose and Docker Swarm to restart unhealthy containers
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:3000/health || exit 1
+
 CMD ["node", "src/server.js"]

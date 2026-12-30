@@ -13,8 +13,9 @@ func Register(r *gin.Engine, h *handlers.TicketHandler) {
 		c.JSON(200, gin.H{"status": "ok"})
 	})
 
-	api := r.Group("/api")                                      // /api
-	tickets := api.Group("/tickets", middlewares.Correlation()) // /api/tickets
+	api := r.Group("/api") // /api
+	// Every ticket endpoint needs the identity forwarded by the gateway.
+	tickets := api.Group("/tickets", middlewares.Correlation(), middlewares.Logger(), middlewares.Recovery(), middlewares.Identity()) // /api/tickets
 	{
 		tickets.GET("", h.ListMine)                  // GET   /api/tickets (my tickets)
 		tickets.GET("/:code", h.GetByCode)           // GET   /api/tickets/{code}

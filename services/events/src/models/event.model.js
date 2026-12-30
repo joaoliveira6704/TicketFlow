@@ -1,5 +1,7 @@
 // Event data access. SQL only: no business rules here.
-import { query } from '../config/db.js';
+import { query, withTransaction } from '../config/db.js';
+import { enqueueEventUpdated } from './outbox.model.js';
+import { hasActive } from './reservation.model.js';
 
 // camelCase field -> snake_case column, for fields that can be written
 const WRITABLE_COLUMNS = {
@@ -150,8 +152,13 @@ export async function create({
   return findById(rows[0].id);
 }
 
-/** Partial update: only the fields present in `changes` are written. */
-export async function update(id, changes) {
+/**
+ * Partial update: only the fields present in `changes` are written.
+ * @param {object} [options]
+ * @param {boolean} [options.onlyWithoutSales] refuse (return null) if any seat is reserved
+ * @param {string} [options.announce] correlation id: also save an event.updated message
+ */
+export async function update(id, changes, { onlyWithoutSales = false, announce } = {}) {
   const sets = [];
   const params = [];
   for (const [field, column] of Object.entries(WRITABLE_COLUMNS)) {
@@ -163,12 +170,21 @@ export async function update(id, changes) {
   if (sets.length === 0) return findById(id);
 
   params.push(id);
-  const { rowCount } = await query(
-    `UPDATE events SET ${sets.join(', ')}, updated_at = now()
-     WHERE id = $${params.length}`,
-    params,
-  );
-  return rowCount ? findById(id) : null;
+  const updated = await withTransaction(async (client) => {
+    // Reservations take a shared lock on the event, so none can slip in after this check
+    await client.query('SELECT 1 FROM events WHERE id = $1 FOR UPDATE', [id]);
+    if (onlyWithoutSales && (await hasActive(id, client))) return false;
+    const { rows } = await client.query(
+      `UPDATE events SET ${sets.join(', ')}, updated_at = now()
+       WHERE id = $${params.length}
+       RETURNING id, title, status`,
+      params,
+    );
+    if (!rows[0]) return false;
+    if (announce) await enqueueEventUpdated(client, rows[0], announce);
+    return true;
+  });
+  return updated ? findById(id) : null;
 }
 
 /** @returns {Promise<boolean>} true if a row was deleted */
