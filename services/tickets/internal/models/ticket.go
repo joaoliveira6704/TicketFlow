@@ -18,6 +18,7 @@ type Ticket struct {
 	EventID      string       `db:"event_id"       json:"eventId"`
 	TicketTypeID string       `db:"ticket_type_id" json:"ticketTypeId"`
 	Status       TicketStatus `db:"status"         json:"status"`
+	HolderName   *string      `db:"holder_name"    json:"holderName"` // who will use it, optional
 	UsedAt       *time.Time   `db:"used_at"        json:"usedAt,omitempty"`
 	CreatedAt    time.Time    `db:"created_at"     json:"createdAt"`
 	UpdatedAt    time.Time    `db:"updated_at"     json:"updatedAt"`

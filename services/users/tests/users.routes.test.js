@@ -300,9 +300,39 @@ describe('admin user management', () => {
   });
 });
 
+describe('deleting accounts', () => {
+  test('a user deletes their own account: token and login stop working, email is free again', async () => {
+    await register('gone@example.com');
+    const { token } = (await login('gone@example.com')).body;
+    const { headers } = await viaGateway(token);
+
+    expect((await request(app).delete('/api/users/me').set(headers)).status).toBe(204);
+    expect((await viaGateway(token)).status).toBe(401);
+    expect((await login('gone@example.com')).status).toBe(401);
+    expect((await request(app).delete('/api/users/me')).status).toBe(401);
+    await register('gone@example.com');
+  });
+
+  test('an admin deletes others but never themselves; nobody else can', async () => {
+    const admin = await userWithRole('admin@example.com', 'admin');
+    const customer = await userWithRole('ana@example.com', 'customer');
+    const asAdmin = (await viaGateway(admin.token)).headers;
+    const asCustomer = (await viaGateway(customer.token)).headers;
+
+    expect((await request(app).delete(`/api/users/${admin.id}`).set(asCustomer)).status).toBe(403);
+    for (const url of [`/api/users/${admin.id}`, '/api/users/me']) {
+      const res = await request(app).delete(url).set(asAdmin);
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('CANNOT_MODIFY_SELF');
+    }
+    expect((await request(app).delete(`/api/users/${customer.id}`).set(asAdmin)).status).toBe(204);
+    expect((await request(app).delete(`/api/users/${customer.id}`).set(asAdmin)).status).toBe(404);
+  });
+});
+
 describe('unknown routes', () => {
   test('return 404 ROUTE_NOT_FOUND', async () => {
-    const res = await request(app).delete('/api/users/me');
+    const res = await request(app).put('/api/users/me');
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('ROUTE_NOT_FOUND');
   });

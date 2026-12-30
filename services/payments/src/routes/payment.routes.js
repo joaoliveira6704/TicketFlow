@@ -110,4 +110,78 @@ router.post('/', paymentController.create);
  */
 router.get('/:id', paymentController.getById);
 
+/**
+ * @openapi
+ * /api/payments/{id}:
+ *   patch:
+ *     tags: [Payments]
+ *     summary: Change the description of a payment
+ *     description: A label for the customer. Amount, order and status can never be changed by a client.
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { $ref: '#/components/schemas/PaymentUpdate' }
+ *     responses:
+ *       200:
+ *         description: The updated payment
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Payment' }
+ *       400:
+ *         description: Invalid body
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       401:
+ *         description: Missing user
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       404:
+ *         description: Payment not found (or belongs to another user)
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ */
+router.patch('/:id', paymentController.update);
+
+/**
+ * @openapi
+ * /api/payments/{id}:
+ *   delete:
+ *     tags: [Payments]
+ *     summary: Delete a failed payment
+ *     description: Only failed attempts can be deleted. Payments that moved money are kept as financial records.
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       204:
+ *         description: Deleted
+ *       401:
+ *         description: Missing user
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       404:
+ *         description: Payment not found (or belongs to another user)
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       409:
+ *         description: "`PAYMENT_NOT_DELETABLE`: the payment succeeded, was refunded, or is still being announced"
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ */
+router.delete('/:id', paymentController.remove);
+
 export default router;

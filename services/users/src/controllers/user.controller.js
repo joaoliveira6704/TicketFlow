@@ -50,6 +50,17 @@ export async function updateMe(req, res, next) {
   }
 }
 
+// DELETE /me
+export async function removeMe(req, res, next) {
+  try {
+    await userService.deleteMe(req.user);
+    req.log.info({ userId: req.user.id }, 'Account deleted by its owner');
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+}
+
 // PATCH /me/password
 export async function changeMyPassword(req, res, next) {
   try {
@@ -105,6 +116,18 @@ export async function changeStatus(req, res, next) {
     const user = await userService.changeStatus(id, active, req.user);
     req.log.info({ targetUserId: id, active }, 'User status changed');
     res.status(200).json(user);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// DELETE /:id
+export async function remove(req, res, next) {
+  try {
+    const { id } = parse(idParam, req.params);
+    await userService.deleteUser(id, req.user);
+    req.log.info({ targetUserId: id }, 'User deleted');
+    res.status(204).end();
   } catch (err) {
     next(err);
   }

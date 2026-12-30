@@ -18,7 +18,8 @@ info:
     **Ticket lifecycle:** `valid → used | cancelled`. A ticket can be validated only once.
 
     **Orders** drive the tickets through RabbitMQ, so it takes a moment: `order.confirmed` issues one ticket per
-    seat and `order.cancelled` cancels the ones that were not used yet.
+    seat and `order.cancelled` cancels the ones that were not used yet. That is why there is no POST: a ticket
+    can't exist without a paid order.
 servers:
   - url: /
     description: This server (directly on port 8082, or through the gateway)
@@ -71,6 +72,62 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Tickets]
+      summary: Set who will use a ticket
+      description: Only the owner, while the ticket is valid.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTicketRequest'
+      responses:
+        '200':
+          description: The updated ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: "`TICKET_NOT_VALID`: the ticket was used or cancelled"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags: [Tickets]
+      summary: Delete a used or cancelled ticket
+      description: Only the owner. A valid ticket can't be deleted; cancel its order to be refunded.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketCode'
+      responses:
+        '204':
+          description: Ticket deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: "`TICKET_STILL_VALID`"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /api/tickets/{code}/validate:
     patch:
@@ -195,6 +252,10 @@ components:
           format: uuid
         status:
           $ref: '#/components/schemas/TicketStatus'
+        holderName:
+          type: string
+          nullable: true
+          description: Who will use the ticket, set by the owner
         usedAt:
           type: string
           format: date-time
@@ -206,6 +267,16 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    UpdateTicketRequest:
+      type: object
+      required: [holderName]
+      properties:
+        holderName:
+          type: string
+          minLength: 2
+          maxLength: 120
+          example: Ana Silva
 
     Error:
       type: object

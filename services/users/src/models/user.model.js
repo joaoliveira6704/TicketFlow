@@ -122,3 +122,9 @@ export async function update(id, changes) {
   );
   return toUser(rows[0]);
 }
+
+/** @returns {Promise<boolean>} true if a row was deleted */
+export async function remove(id) {
+  const { rowCount } = await query('DELETE FROM users WHERE id = $1', [id]);
+  return rowCount > 0;
+}

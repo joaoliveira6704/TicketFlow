@@ -36,8 +36,8 @@ type reservationItem struct {
 }
 
 // Reserve takes the seats of an order, all or nothing, and returns its items
-// with the prices set by the organizer.
-func (e *Events) Reserve(ctx context.Context, orderID, eventID, userID string, items []models.OrderItem) ([]models.OrderItem, error) {
+// with the prices and the cancellation deadline set by the organizer.
+func (e *Events) Reserve(ctx context.Context, orderID, eventID, userID string, items []models.OrderItem) (*models.Reservation, error) {
 	type requestItem struct {
 		TicketTypeID string `json:"ticketTypeId"`
 		Quantity     int    `json:"quantity"`
@@ -63,7 +63,8 @@ func (e *Events) Reserve(ctx context.Context, orderID, eventID, userID string, i
 	}
 
 	var reservation struct {
-		Items []reservationItem `json:"items"`
+		Items       []reservationItem `json:"items"`
+		CancelUntil *time.Time        `json:"cancelUntil"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&reservation); err != nil {
 		return nil, fmt.Errorf("%w: decode reservation: %v", models.ErrEventsUnavailable, err)
@@ -77,7 +78,7 @@ func (e *Events) Reserve(ctx context.Context, orderID, eventID, userID string, i
 			TicketTypeID: item.TicketTypeID, Quantity: item.Quantity, UnitPrice: item.UnitPrice,
 		})
 	}
-	return reserved, nil
+	return &models.Reservation{Items: reserved, CancelUntil: reservation.CancelUntil}, nil
 }
 
 // Release gives the seats of an order back. It is safe to repeat.

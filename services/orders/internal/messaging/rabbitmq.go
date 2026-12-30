@@ -1,5 +1,6 @@
 // Package messaging connects Orders to RabbitMQ (see .agents/events.md): it
-// publishes the order.* events saved in the outbox and consumes payment.*.
+// publishes the order.* events saved in the outbox and consumes payment.* and
+// event.updated.
 package messaging
 
 import (
@@ -31,6 +32,7 @@ const (
 type Service interface {
 	ConfirmPaid(ctx context.Context, messageID, orderID string) error
 	CancelUnpaid(ctx context.Context, messageID, orderID string) error
+	CancelForEvent(ctx context.Context, messageID, eventID string) error
 	PublishPending(ctx context.Context, limit int, publish func(context.Context, models.Event) error) (int, error)
 }
 
@@ -132,7 +134,7 @@ func consume(channel *amqp.Channel) (<-chan amqp.Delivery, error) {
 	if err != nil {
 		return nil, fmt.Errorf("declare queue: %w", err)
 	}
-	for _, key := range []string{paymentSucceeded, paymentFailed} {
+	for _, key := range []string{paymentSucceeded, paymentFailed, eventUpdated} {
 		if err := channel.QueueBind(Queue, key, Exchange, false, nil); err != nil {
 			return nil, fmt.Errorf("bind %s: %w", key, err)
 		}

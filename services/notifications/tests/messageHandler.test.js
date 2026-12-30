@@ -51,10 +51,25 @@ describe('createMessageHandler', () => {
     expect(channel.nack).toHaveBeenCalledWith(msg, false, false);
   });
 
-  test('retries a failed message once, then sends it to the DLQ', async () => {
+  test('survives a failure that goes away, like a database failover', async () => {
+    const channel = fakeChannel();
+    const handle = jest.fn().mockRejectedValueOnce(new Error('no primary')).mockResolvedValue([]);
+    await createMessageHandler(channel, handle, logger, undefined, [1])(message(envelope));
+    expect(handle).toHaveBeenCalledTimes(2);
+    expect(channel.ack).toHaveBeenCalledTimes(1);
+    expect(channel.nack).not.toHaveBeenCalled();
+  });
+
+  test('a channel that closed meanwhile does not crash the service', async () => {
+    const channel = { ack: jest.fn(() => { throw new Error('Channel closed'); }), nack: jest.fn() };
+    await createMessageHandler(channel, jest.fn().mockResolvedValue([]), logger)(message(envelope));
+    expect(channel.nack).not.toHaveBeenCalled();
+  });
+
+  test('gives up after the retries: back to the queue once, then to the DLQ', async () => {
     const channel = fakeChannel();
     const handle = jest.fn().mockRejectedValue(new Error('database is down'));
-    const onMessage = createMessageHandler(channel, handle, logger);
+    const onMessage = createMessageHandler(channel, handle, logger, undefined, [1, 1]);
 
     const first = message(envelope);
     await onMessage(first);

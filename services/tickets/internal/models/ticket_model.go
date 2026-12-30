@@ -25,7 +25,7 @@ func NewTicketModel(pool *pgxpool.Pool) *TicketModel { return &TicketModel{pool:
 // ticketColumns keeps every SELECT/RETURNING in sync. UUID columns are cast to
 // text so they scan straight into the string fields of Ticket.
 const ticketColumns = `id::text, code, order_id::text, user_id::text,
-	event_id::text, ticket_type_id::text, status, used_at, created_at, updated_at`
+	event_id::text, ticket_type_id::text, status, holder_name, used_at, created_at, updated_at`
 
 func (m *TicketModel) FindByUserID(ctx context.Context, userID string) ([]Ticket, error) {
 	rows, err := m.pool.Query(ctx,
@@ -106,6 +106,47 @@ func (m *TicketModel) Validate(ctx context.Context, code string) (*Ticket, error
 	return nil, ErrConflict
 }
 
+// SetHolder writes the name of who will use a ticket of userID that is still valid.
+func (m *TicketModel) SetHolder(ctx context.Context, code, userID, holderName string) (*Ticket, error) {
+	ticket, err := scanTicket(m.pool.QueryRow(ctx, `
+		UPDATE tickets SET holder_name = $3, updated_at = now()
+		WHERE code = $1 AND user_id = $2::uuid AND status = 'valid'
+		RETURNING `+ticketColumns, code, userID, holderName))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, m.whyNotChanged(ctx, code, userID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("set ticket holder: %w", err)
+	}
+	return ticket, nil
+}
+
+// Delete removes a used or cancelled ticket of userID. A valid one is kept: it was
+// paid for, and cancelling the order is what refunds it.
+func (m *TicketModel) Delete(ctx context.Context, code, userID string) error {
+	tag, err := m.pool.Exec(ctx,
+		`DELETE FROM tickets WHERE code = $1 AND user_id = $2::uuid AND status <> 'valid'`, code, userID)
+	if err != nil {
+		return fmt.Errorf("delete ticket: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return m.whyNotChanged(ctx, code, userID)
+	}
+	return nil
+}
+
+// whyNotChanged tells a ticket in the wrong status from one that is not of userID.
+func (m *TicketModel) whyNotChanged(ctx context.Context, code, userID string) error {
+	ticket, err := m.FindByCode(ctx, code)
+	if err != nil {
+		return err
+	}
+	if ticket.UserID != userID {
+		return ErrNotFound
+	}
+	return ErrConflict
+}
+
 func (m *TicketModel) statusByCode(ctx context.Context, code string) (TicketStatus, error) {
 	var status string
 	err := m.pool.QueryRow(ctx, `SELECT status FROM tickets WHERE code = $1`, code).Scan(&status)
@@ -138,6 +179,7 @@ func scanTicket(row ticketScanner) (*Ticket, error) {
 		&ticket.EventID,
 		&ticket.TicketTypeID,
 		&status,
+		&ticket.HolderName,
 		&usedAt,
 		&ticket.CreatedAt,
 		&ticket.UpdatedAt,

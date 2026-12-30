@@ -9,7 +9,9 @@ mongoose.connection.on('error', (err) => logger.error({ err }, 'MongoDB connecti
 
 export async function connectDb(url) {
   await mongoose.connect(url, {
-    serverSelectionTimeoutMS: 5000, // fail fast at startup; Docker restarts the container
+    // Longer than the election of a new primary (about 10 s), so requests wait instead of failing.
+    // If there is none at startup, the process exits and Docker restarts the container.
+    serverSelectionTimeoutMS: 20_000,
     maxPoolSize: 10,
   });
 }

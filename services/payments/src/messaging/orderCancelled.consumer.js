@@ -1,6 +1,6 @@
 // order.cancelled -> refund. Manual ack only after the refund is saved.
 //   invalid message   -> dead-letter queue
-//   any other failure -> retried once, then dead-letter queue
+//   any other failure -> retried for about 40 s, then dead-letter queue
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { logger, requestContext } from '../config/logger.js';
@@ -11,6 +11,11 @@ export const QUEUE = 'payments.order-cancelled';
 export const DEAD_LETTER_QUEUE = `${QUEUE}.dlq`;
 const ROUTING_KEY = 'order.cancelled';
 const PREFETCH = 10;
+// Waits before trying a message again. Together they are longer than a database
+// failover (about 20 s), so messages don't end in the dead-letter queue.
+const RETRY_DELAYS_MS = [1000, 2000, 5000, 10_000, 20_000];
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 const envelopeSchema = z.object({
   id: z.string().min(1),
@@ -33,12 +38,33 @@ function parseMessage(msg) {
   return result.data;
 }
 
+async function handleWithRetries(handle, orderId, delaysMs) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await handle(orderId);
+    } catch (err) {
+      if (err instanceof InvalidMessageError || attempt >= delaysMs.length) throw err;
+      logger.warn({ err, delayMs: delaysMs[attempt] }, 'could not process order.cancelled, will try again');
+      await sleep(delaysMs[attempt]);
+    }
+  }
+}
+
+/** Answers the broker. If the channel closed meanwhile, the broker delivers the message again. */
+function settle(answer) {
+  try {
+    answer();
+  } catch (err) {
+    logger.warn({ err }, 'channel closed before the message was acknowledged');
+  }
+}
+
 /**
  * Processes one delivery. Exported for tests.
  * @param {(orderId: string) => Promise<unknown>} handle
  * @param {() => void} [onCancelled] called when the broker cancels the consumer
  */
-export function createMessageHandler(channel, handle, onCancelled) {
+export function createMessageHandler(channel, handle, onCancelled, retryDelaysMs = RETRY_DELAYS_MS) {
   return async function onMessage(msg) {
     if (!msg) {
       onCancelled?.();
@@ -46,14 +72,15 @@ export function createMessageHandler(channel, handle, onCancelled) {
     }
     try {
       const { data, correlationId } = parseMessage(msg);
-      await requestContext.run({ correlationId: correlationId ?? randomUUID() }, () => handle(data.orderId));
+      await requestContext.run({ correlationId: correlationId ?? randomUUID() }, () => (
+        handleWithRetries(handle, data.orderId, retryDelaysMs)));
     } catch (err) {
       const retry = !(err instanceof InvalidMessageError) && !msg.fields.redelivered;
       logger.error({ err, retry }, 'could not process order.cancelled');
-      channel.nack(msg, false, retry);
+      settle(() => channel.nack(msg, false, retry));
       return;
     }
-    channel.ack(msg);
+    settle(() => channel.ack(msg));
   };
 }
 

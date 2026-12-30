@@ -37,7 +37,7 @@ Swagger UI: `/api/notifications/docs` (raw spec: `/api/notifications/docs.json`)
 - Bound to: `order.created`, `payment.succeeded`, `payment.failed`, `order.cancelled`, `tickets.issued`, `event.updated`.
 - Manual ack after the notification is saved. Idempotent: a unique index on
   `(sourceMessageId, userId)` makes a redelivered message a no-op.
-- Invalid messages go straight to the DLQ; other failures are retried once, then go to the DLQ.
+- Invalid messages go straight to the DLQ; other failures are retried for about 40 s, then go to the DLQ.
 - The payload fields read for each event are listed in `.agents/events.md`.
 
 ## Layers

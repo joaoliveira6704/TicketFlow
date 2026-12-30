@@ -174,6 +174,41 @@ func TestCancelledOrderCancelsOnlyValidTickets(t *testing.T) {
 	}
 }
 
+func TestHolderAndDelete(t *testing.T) {
+	service, _ := newService(t)
+	ctx := context.Background()
+	handle(t, service, confirmed(message1))
+	code := wantStatuses(t, service, map[models.TicketStatus]int{models.TicketValid: 3})[0].Code
+	other := "00000000-0000-0000-0000-000000000002"
+
+	ticket, err := service.SetHolder(ctx, code, userID, "Ana Silva")
+	if err != nil || ticket.HolderName == nil || *ticket.HolderName != "Ana Silva" {
+		t.Fatalf("ticket = %+v, err = %v", ticket, err)
+	}
+	if _, err := service.SetHolder(ctx, code, other, "Thief"); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("another user renames: %v", err)
+	}
+	if err := service.Delete(ctx, code, userID); !errors.Is(err, models.ErrConflict) {
+		t.Fatalf("delete valid ticket: %v", err)
+	}
+	if _, err := service.Validate(ctx, code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SetHolder(ctx, code, userID, "Too late"); !errors.Is(err, models.ErrConflict) {
+		t.Fatalf("rename used ticket: %v", err)
+	}
+	if err := service.Delete(ctx, code, other); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("another user deletes: %v", err)
+	}
+	if err := service.Delete(ctx, code, userID); err != nil {
+		t.Fatal(err)
+	}
+	wantStatuses(t, service, map[models.TicketStatus]int{models.TicketValid: 2})
+
+	handle(t, service, confirmed(message1)) // a redelivery does not bring it back
+	wantStatuses(t, service, map[models.TicketStatus]int{models.TicketValid: 2})
+}
+
 func TestCancellationBeforeConfirmationIssuesNothing(t *testing.T) {
 	service, _ := newService(t)
 	handle(t, service, cancelled(message2))

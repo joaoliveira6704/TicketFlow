@@ -16,7 +16,7 @@ info:
     decides what anonymous callers may do. A bad or expired token, or a deactivated user, gets 401.
 
     **Roles**: `customer` (default for every sign-up), `organizer`, `admin`.
-    Only an admin can change roles. Users are deactivated, never deleted.
+    Only an admin can change roles. A deactivated user can come back; a deleted one can't.
 
     **Demo accounts** (seeded, password `Password123!`):
     `customer@ticketflow.dev`, `organizer@ticketflow.dev`, `admin@ticketflow.dev`.
@@ -180,6 +180,20 @@ paths:
               schema: { $ref: '#/components/schemas/User' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      tags: [Me]
+      summary: Delete my account
+      description: |
+        Deletes the personal data for good and stops the token at once. Orders and tickets keep only the user id.
+        Admins cannot delete their own account.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '204': { description: Account deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenOrSelf' }
 
   /api/users/me/password:
     patch:
@@ -256,6 +270,21 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Admin]
+      summary: Delete a user
+      description: Cannot be undone. To block someone for a while, deactivate them instead.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
+      responses:
+        '204': { description: User deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenOrSelf' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/users/{id}/role:
     patch:
@@ -295,7 +324,6 @@ paths:
       summary: Deactivate or reactivate a user
       description: |
         A deactivated user cannot log in, and their existing tokens stop working immediately.
-        Users are never deleted, so orders and tickets keep pointing to a real user.
         An admin cannot change their own status.
       security: [{ bearerAuth: [] }]
       parameters:

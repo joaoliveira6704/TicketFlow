@@ -167,12 +167,45 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Orders]
+      summary: Change the invoice details of an order
+      description: |
+        Only for pending and confirmed orders. Seats and prices can't change: cancel the order and create another.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrderRequest'
+      responses:
+        '200':
+          description: The updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The order is already cancelled or expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags: [Orders]
       summary: Cancel an order
       description: |
         Pending and confirmed orders can be cancelled. A confirmed order was already paid,
-        so Payments refunds it a moment later.
+        so Payments refunds it a moment later, and it can only be cancelled until `cancelUntil`.
       parameters:
         - $ref: '#/components/parameters/UserId'
         - $ref: '#/components/parameters/OrderId'
@@ -186,7 +219,9 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The order is already cancelled or expired
+          description: |
+            `CONFLICT`: the order is already cancelled or expired.
+            `CANCELLATION_CLOSED`: it is paid and the deadline set by the organizer has passed.
           content:
             application/json:
               schema:
@@ -313,10 +348,37 @@ components:
         updatedAt:
           type: string
           format: date-time
+        cancelUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: Until when the paid order can be cancelled, fixed when it was created. Null means no limit
+        billingName:
+          type: string
+          nullable: true
+        billingTaxId:
+          type: string
+          nullable: true
         items:
           type: array
           items:
             $ref: '#/components/schemas/OrderItem'
+
+    UpdateOrderRequest:
+      type: object
+      minProperties: 1
+      properties:
+        billingName:
+          type: string
+          minLength: 2
+          maxLength: 120
+          example: Ana Silva
+        billingTaxId:
+          type: string
+          minLength: 5
+          maxLength: 20
+          pattern: '^[A-Za-z0-9]+$'
+          example: PT123456789
 
     CreateOrderRequest:
       type: object

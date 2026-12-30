@@ -32,17 +32,18 @@ const (
 // fakeEvents stands in for the Events service and remembers the released orders.
 type fakeEvents struct {
 	mu       sync.Mutex
+	deadline *time.Time // cancelUntil of the reservations
 	err      error
 	released []string
 }
 
-func (f *fakeEvents) Reserve(_ context.Context, _, _, _ string, items []models.OrderItem) ([]models.OrderItem, error) {
+func (f *fakeEvents) Reserve(_ context.Context, _, _, _ string, items []models.OrderItem) (*models.Reservation, error) {
 	priced := make([]models.OrderItem, len(items))
 	for i, item := range items {
 		item.UnitPrice = 2500
 		priced[i] = item
 	}
-	return priced, nil
+	return &models.Reservation{Items: priced, CancelUntil: f.deadline}, nil
 }
 
 func (f *fakeEvents) Release(_ context.Context, orderID string) error {
@@ -283,6 +284,116 @@ func TestCancelPaidOrder(t *testing.T) {
 
 	wantStatus(t, service, order.ID, models.OrderCancelled)
 	wantTypes(t, drain(t, service), models.EventOrderCreated, models.EventOrderConfirmed, models.EventOrderCancelled)
+}
+
+func TestCancellationDeadline(t *testing.T) {
+	passed := time.Now().Add(-time.Minute)
+	service, _ := newServiceWith(t, &fakeEvents{deadline: &passed})
+	ctx := context.Background()
+
+	unpaid := createOrder(t, service, time.Now())
+	if err := service.Cancel(ctx, unpaid.ID, userID); err != nil {
+		t.Fatalf("an unpaid order can always be cancelled: %v", err)
+	}
+	paid := createOrder(t, service, time.Now())
+	if err := service.ConfirmPaid(ctx, message1, paid.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Cancel(ctx, paid.ID, userID); !errors.Is(err, models.ErrCancellationClosed) {
+		t.Fatalf("error = %v, want %v", err, models.ErrCancellationClosed)
+	}
+	wantStatus(t, service, paid.ID, models.OrderConfirmed)
+}
+
+func TestCancelledEventRefundsItsOrders(t *testing.T) {
+	passed := time.Now().Add(-time.Minute) // the deadline does not matter here
+	service, _ := newServiceWith(t, &fakeEvents{deadline: &passed})
+	ctx := context.Background()
+	const eventID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+
+	pending, paid := createOrder(t, service, time.Now()), createOrder(t, service, time.Now())
+	if err := service.ConfirmPaid(ctx, message1, paid.ID); err != nil {
+		t.Fatal(err)
+	}
+	drain(t, service)
+
+	updated := func(status string) []byte {
+		return []byte(`{"id":"` + message2 + `","type":"event.updated","data":{"eventId":"` + eventID + `","status":"` + status + `"}}`)
+	}
+	if err := handleMessage(ctx, service, updated("published")); err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, service, paid.ID, models.OrderConfirmed)
+
+	for range 2 { // the second delivery is a duplicate
+		if err := handleMessage(ctx, service, updated("cancelled")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantStatus(t, service, pending.ID, models.OrderCancelled)
+	wantStatus(t, service, paid.ID, models.OrderCancelled)
+	wantTypes(t, drain(t, service), models.EventOrderCancelled, models.EventOrderCancelled)
+
+	// Seats reserved just before the cancellation, order saved after it
+	_, err := service.Create(ctx, userID, services.CreateInput{EventID: eventID, Items: []services.CreateItemInput{
+		{TicketTypeID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", Quantity: 1},
+	}}, time.Now())
+	if !errors.Is(err, models.ErrEventNotOnSale) {
+		t.Fatalf("error = %v, want %v", err, models.ErrEventNotOnSale)
+	}
+}
+
+func TestUpdateInvoiceDetails(t *testing.T) {
+	service, _ := newService(t)
+	ctx := context.Background()
+	order := createOrder(t, service, time.Now())
+	name, taxID := "Ana Silva", "PT123456789"
+
+	if _, err := service.Update(ctx, order.ID, userID, models.OrderChanges{BillingName: &name}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.Update(ctx, order.ID, userID, models.OrderChanges{BillingTaxID: &taxID})
+	if err != nil || got.BillingName == nil || *got.BillingName != name || *got.BillingTaxID != taxID {
+		t.Fatalf("order = %+v, err = %v", got, err)
+	}
+	other := "00000000-0000-0000-0000-000000000002"
+	if _, err := service.Update(ctx, order.ID, other, models.OrderChanges{BillingName: &name}); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("another user: error = %v", err)
+	}
+	if err := service.Cancel(ctx, order.ID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Update(ctx, order.ID, userID, models.OrderChanges{BillingName: &name}); !errors.Is(err, models.ErrConflict) {
+		t.Fatalf("cancelled order: error = %v", err)
+	}
+}
+
+// flaky fails a number of times before it works, like a database during a failover.
+type flaky struct {
+	Service
+	failures int
+}
+
+func (f *flaky) ConfirmPaid(context.Context, string, string) error {
+	if f.failures > 0 {
+		f.failures--
+		return errors.New("database is failing over")
+	}
+	return nil
+}
+
+func TestFailedMessagesAreRetried(t *testing.T) {
+	saved := retryDelays
+	retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	defer func() { retryDelays = saved }()
+
+	delivery := amqp.Delivery{Body: payment(t, message1, paymentSucceeded, message2)}
+	if err := handleWithRetries(context.Background(), &flaky{failures: 2}, delivery); err != nil {
+		t.Fatalf("error = %v, want it to work on the third attempt", err)
+	}
+	if err := handleWithRetries(context.Background(), &flaky{failures: 3}, delivery); err == nil {
+		t.Fatal("expected an error when every attempt fails")
+	}
 }
 
 func TestCancelExpiredOrderConflicts(t *testing.T) {

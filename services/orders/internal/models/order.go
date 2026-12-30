@@ -30,7 +30,24 @@ type Order struct {
 	CreatedAt time.Time   `db:"created_at" json:"createdAt"`
 	ExpiresAt time.Time   `db:"expires_at" json:"expiresAt"`
 	UpdatedAt time.Time   `db:"updated_at" json:"updatedAt"`
-	Items     []OrderItem `db:"-"          json:"items"`
+	// Until when a paid order can be cancelled. Nil: no limit.
+	CancelUntil *time.Time `db:"cancel_until" json:"cancelUntil"`
+	// Invoice details, optional
+	BillingName  *string     `db:"billing_name"   json:"billingName"`
+	BillingTaxID *string     `db:"billing_tax_id" json:"billingTaxId"`
+	Items        []OrderItem `db:"-"              json:"items"`
+}
+
+// OrderChanges are the fields a customer can change. Nil: leave as it is.
+type OrderChanges struct {
+	BillingName  *string
+	BillingTaxID *string
+}
+
+// Reservation is what Events answers when it holds the seats of an order.
+type Reservation struct {
+	Items       []OrderItem // with the prices set by the organizer
+	CancelUntil *time.Time
 }
 
 type OrderItem struct {

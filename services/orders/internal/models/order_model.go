@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -17,6 +18,8 @@ var (
 	ErrConflict      = errors.New("conflict")
 	ErrValidation    = errors.New("validation")
 	ErrDuplicateItem = errors.New("duplicate item")
+	// The cancellation deadline set by the organizer has passed
+	ErrCancellationClosed = errors.New("cancellation closed")
 
 	// Answers of the Events service when reserving seats
 	ErrSoldOut            = errors.New("sold out")
@@ -37,6 +40,7 @@ func NewOrderModel(pool *pgxpool.Pool) *OrderModel { return &OrderModel{pool: po
 const orderSelect = `
 	SELECT o.id::text, o.user_id::text, o.event_id::text, o.status, o.total,
 	       o.created_at, o.expires_at, o.updated_at,
+	       o.cancel_until, o.billing_name, o.billing_tax_id,
 	       i.id::text, i.ticket_type_id::text, i.quantity, i.unit_price
 	FROM orders o
 	LEFT JOIN order_items i ON i.order_id = o.id`
@@ -101,11 +105,25 @@ func (m *OrderModel) Create(ctx context.Context, order *Order) (*Order, error) {
 		return nil, fmt.Errorf("seats of order %s were already released", order.ID)
 	}
 
+	// Shared lock: waits for a cancellation of this event that is being applied
+	if err := lockEvent(ctx, tx, order.EventID, true); err != nil {
+		return nil, err
+	}
+	var eventCancelled bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cancelled_events WHERE event_id = $1::uuid)`,
+		order.EventID).Scan(&eventCancelled)
+	if err != nil {
+		return nil, fmt.Errorf("check event: %w", err)
+	}
+	if eventCancelled {
+		return nil, ErrEventNotOnSale
+	}
+
 	err = tx.QueryRow(ctx, `
-		INSERT INTO orders (id, user_id, event_id, status, total, expires_at)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6)
+		INSERT INTO orders (id, user_id, event_id, status, total, expires_at, cancel_until)
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7)
 		RETURNING created_at, updated_at`,
-		order.ID, order.UserID, order.EventID, string(order.Status), order.Total, order.ExpiresAt,
+		order.ID, order.UserID, order.EventID, string(order.Status), order.Total, order.ExpiresAt, order.CancelUntil,
 	).Scan(&order.CreatedAt, &order.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert order: %w", err)
@@ -136,6 +154,31 @@ func (m *OrderModel) Create(ctx context.Context, order *Order) (*Order, error) {
 	return order, nil
 }
 
+// Update changes the invoice details of a pending or confirmed order of userID.
+func (m *OrderModel) Update(ctx context.Context, id, userID string, changes OrderChanges) (*Order, error) {
+	tag, err := m.pool.Exec(ctx, `
+		UPDATE orders
+		SET billing_name = COALESCE($3, billing_name), billing_tax_id = COALESCE($4, billing_tax_id),
+		    updated_at = now()
+		WHERE id = $1::uuid AND user_id = $2::uuid AND status IN ('pending', 'confirmed')`,
+		id, userID, changes.BillingName, changes.BillingTaxID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("update order: %w", err)
+	}
+	order, err := m.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if order.UserID != userID {
+		return nil, ErrNotFound
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, ErrConflict
+	}
+	return order, nil
+}
+
 // Cancel changes a pending or confirmed (paid) order of userID to cancelled and
 // saves the order.cancelled event, which makes Payments refund a paid one.
 // The row lock means two concurrent cancels cannot both win.
@@ -155,6 +198,10 @@ func (m *OrderModel) Cancel(ctx context.Context, id, userID string) error {
 	}
 	if order.Status != OrderPending && order.Status != OrderConfirmed {
 		return ErrConflict
+	}
+	// The deadline is about refunds: an unpaid reservation can always be dropped
+	if order.Status == OrderConfirmed && order.CancelUntil != nil && time.Now().After(*order.CancelUntil) {
+		return ErrCancellationClosed
 	}
 	if err := transition(ctx, tx, order, OrderCancelled, EventOrderCancelled); err != nil {
 		return err
@@ -285,6 +332,9 @@ func scanOrderRow(row pgx.Rows) (Order, *OrderItem, error) {
 		&order.CreatedAt,
 		&order.ExpiresAt,
 		&order.UpdatedAt,
+		&order.CancelUntil,
+		&order.BillingName,
+		&order.BillingTaxID,
 		&itemID,
 		&ticketTypeID,
 		&quantity,

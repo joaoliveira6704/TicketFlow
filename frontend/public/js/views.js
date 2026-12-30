@@ -1,6 +1,6 @@
 // One async function per tab. Each returns the elements to show; `refresh` renders it again.
 import {
-  api, del, eventNames, get, getUser, graphql, patch, post,
+  api, del, eventNames, get, getUser, graphql, patch, post, setSession,
 } from './api.js';
 import {
   badge, button, cents, date, euros, field, form, h, toast,
@@ -93,6 +93,9 @@ export async function orders(refresh, go) {
 }
 
 function orderCard(order, payments, names, refresh, go) {
+  // The deadline is about refunds: an unpaid reservation can always be dropped
+  const cancellable = order.status === 'pending'
+    || (order.status === 'confirmed' && (!order.cancelUntil || new Date(order.cancelUntil) > new Date()));
   const payable = order.status === 'pending' && new Date(order.expiresAt) > new Date();
 
   const pay = async ({ cardNumber }) => {
@@ -123,11 +126,23 @@ function orderCard(order, payments, names, refresh, go) {
     h('p', { class: 'mono muted' }, order.id),
     order.items.map((item) => h('p', { class: 'num' }, `${item.quantity} × ${names.type(item.ticketTypeId)} at ${euros(item.unitPrice)}`)),
     h('p', { class: 'num' }, h('strong', {}, `Total ${euros(order.total)}`)),
-    payments.map((p) => h('p', { class: 'small' }, `Payment of ${euros(p.amount)}: `, badge(p.status))),
+    payments.map((p) => h('p', { class: 'small' }, `Payment of ${euros(p.amount)}: `, badge(p.status),
+      p.status === 'failed' && button('Remove', async () => { await del(`/payments/${p.id}`); await refresh(); }))),
     payable && h('p', { class: 'small muted' }, `Seats held until ${date(order.expiresAt)}`),
+    order.status === 'confirmed' && order.cancelUntil && h('p', { class: 'small muted' },
+      cancellable ? `You can cancel and be refunded until ${date(order.cancelUntil)}`
+        : `Cancellations closed on ${date(order.cancelUntil)}`),
+    ['pending', 'confirmed'].includes(order.status) && h('details', {}, h('summary', {}, 'Invoice details'), form([
+      field('Name', 'billingName', { value: order.billingName, minlength: 2, maxlength: 120 }),
+      field('Tax number', 'billingTaxId', { value: order.billingTaxId, minlength: 5, maxlength: 20, pattern: '[A-Za-z0-9]+' }),
+    ], 'Save', async (values) => {
+      await patch(`/orders/${order.id}`, values);
+      toast('Invoice details saved.');
+      await refresh();
+    })),
     h('div', { class: 'row' },
       payable && form([field('Test card', 'cardNumber', { options: CARDS })], `Pay ${euros(order.total)}`, pay),
-      ['pending', 'confirmed'].includes(order.status) && button('Cancel order', cancel)));
+      cancellable && button('Cancel order', cancel)));
 }
 
 // ---------- tickets ----------
@@ -139,7 +154,7 @@ function qrImage(code) {
   return h('img', { class: 'qr', src: qr.createDataURL(4, 0), alt: `QR code of ticket ${code}` });
 }
 
-export async function tickets() {
+export async function tickets(refresh) {
   const mine = await get('/tickets');
   const names = await eventNames(mine.map((ticket) => ticket.eventId));
   return [
@@ -150,7 +165,15 @@ export async function tickets() {
       h('p', { class: 'muted' }, names.type(ticket.ticketTypeId)),
       qrImage(ticket.code),
       h('p', { class: 'mono' }, ticket.code),
-      ticket.usedAt && h('p', { class: 'small muted' }, `Used ${date(ticket.usedAt)}`)))),
+      ticket.usedAt && h('p', { class: 'small muted' }, `Used ${date(ticket.usedAt)}`),
+      ticket.status === 'valid'
+        ? form([field('Who will use it', 'holderName', {
+          value: ticket.holderName, required: true, minlength: 2, maxlength: 120,
+        })], 'Save', async (values) => {
+          await patch(`/tickets/${ticket.code}`, values);
+          toast('Name saved.');
+        })
+        : button('Delete', async () => { await del(`/tickets/${ticket.code}`); await refresh(); })))),
   ];
 }
 
@@ -183,8 +206,15 @@ export async function organizer(refresh) {
     return managedEvent(event, types, stats, refresh);
   }));
 
-  const create = async ({ startsAt, endsAt, ...values }) => {
-    await post('/events', { ...values, startsAt: new Date(startsAt).toISOString(), endsAt: new Date(endsAt).toISOString() });
+  const create = async ({
+    startsAt, endsAt, cancelUntil, ...values
+  }) => {
+    await post('/events', {
+      ...values,
+      startsAt: new Date(startsAt).toISOString(),
+      endsAt: new Date(endsAt).toISOString(),
+      cancelUntil: cancelUntil ? new Date(cancelUntil).toISOString() : null,
+    });
     toast('Draft created. Add ticket types, then publish it.');
     await refresh();
   };
@@ -199,6 +229,7 @@ export async function organizer(refresh) {
           field('Venue', 'venueId', { options: venues.map((v) => [v.id, `${v.name} (${v.capacity} seats)`]) }),
           field('Starts', 'startsAt', { type: 'datetime-local', required: true }),
           field('Ends', 'endsAt', { type: 'datetime-local', required: true }),
+          field('Cancel until (empty: until it starts)', 'cancelUntil', { type: 'datetime-local' }),
           field('Description', 'description', { type: 'textarea', wide: true, required: true, minlength: 10 }),
         ], 'Create draft', create)),
     mine.length === 0 && h('p', { class: 'muted' }, 'You have no events yet.'),
@@ -217,6 +248,7 @@ function managedEvent(event, types, stats, refresh) {
   return h('article', { class: 'card' },
     h('div', { class: 'row between' }, h('h2', {}, event.title), badge(event.status)),
     h('p', { class: 'muted' }, `${date(event.startsAt)}, ${event.venue.name}`),
+    h('p', { class: 'small muted' }, `Customers can cancel until ${date(event.cancelUntil ?? event.startsAt)}`),
     h('p', { class: 'num' }, `${stats.ticketsSold} tickets sold, ${euros(stats.revenueCents)}. `,
       h('span', { class: 'muted small' }, `Orders: ${stats.confirmedOrders} confirmed, ${stats.pendingOrders} pending, `
         + `${stats.cancelledOrders} cancelled, ${stats.expiredOrders} expired`)),
@@ -240,7 +272,7 @@ function managedEvent(event, types, stats, refresh) {
       event.status === 'draft' && button('Delete draft', change('DELETE', url, undefined, 'Draft deleted.')),
       event.status === 'published' && button('Cancel event', async () => {
         if (!window.confirm(`Cancel "${event.title}"? This can't be undone.`)) return;
-        await change('PATCH', url, { status: 'cancelled' }, 'Event cancelled. Ticket holders were notified.')();
+        await change('PATCH', url, { status: 'cancelled' }, 'Event cancelled. Customers are notified and refunded.')();
       })));
 }
 
@@ -317,10 +349,38 @@ function userRow(user, isSelf, refresh) {
   }, ['customer', 'organizer', 'admin'].map((r) => h('option', { value: r }, r)));
   role.value = user.role;
   return h('tr', {}, h('td', {}, user.name), h('td', {}, user.email), h('td', {}, role),
-    h('td', {}, isSelf ? h('span', { class: 'muted' }, 'you') : button(user.active ? 'Deactivate' : 'Activate', async () => {
+    h('td', {}, isSelf ? h('span', { class: 'muted' }, 'you') : h('div', { class: 'row' }, button(user.active ? 'Deactivate' : 'Activate', async () => {
       await patch(`/users/${user.id}/status`, { active: !user.active });
       await refresh();
-    })));
+    }), button('Delete', async () => {
+      if (!window.confirm(`Delete the account of ${user.name}? This can't be undone.`)) return;
+      await del(`/users/${user.id}`);
+      await refresh();
+    }))));
+}
+
+// ---------- account ----------
+
+export async function account(refresh, go) {
+  const me = await get('/users/me');
+  return [
+    h('h1', {}, 'My account'),
+    h('div', { class: 'card' }, h('p', { class: 'muted' }, me.email), form([
+      field('Name', 'name', { value: me.name, required: true }),
+    ], 'Save', async (values) => {
+      await patch('/users/me', values);
+      toast('Name saved.');
+    })),
+    me.role !== 'admin' && h('div', { class: 'card' },
+      h('p', {}, 'Deleting your account removes your personal data. Orders and tickets already bought are not refunded.'),
+      button('Delete my account', async () => {
+        if (!window.confirm("Delete your account? This can't be undone.")) return;
+        await del('/users/me');
+        setSession(null);
+        toast('Your account was deleted.');
+        go('events');
+      })),
+  ];
 }
 
 // ---------- login ----------

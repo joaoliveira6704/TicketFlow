@@ -42,11 +42,13 @@ type OrderStore interface {
 	FindByUserID(ctx context.Context, userID string, status models.OrderStatus) ([]models.Order, error)
 	FindByID(ctx context.Context, id string) (*models.Order, error)
 	Create(ctx context.Context, order *models.Order) (*models.Order, error)
+	Update(ctx context.Context, id, userID string, changes models.OrderChanges) (*models.Order, error)
 	Cancel(ctx context.Context, id, userID string) error
 	ExpirePending(ctx context.Context) (int64, error)
 	StatsByEvent(ctx context.Context, eventID string) (*models.EventStats, error)
 	ConfirmPaid(ctx context.Context, messageID, orderID string) error
 	CancelUnpaid(ctx context.Context, messageID, orderID string) error
+	CancelForEvent(ctx context.Context, messageID, eventID string) error
 	PublishPending(ctx context.Context, limit int, publish func(context.Context, models.Event) error) (int, error)
 	PlanRelease(ctx context.Context, orderID string, delay time.Duration) error
 	ReleaseSeats(ctx context.Context, limit int, release func(ctx context.Context, orderID string) error) (int, error)
@@ -54,7 +56,7 @@ type OrderStore interface {
 
 // SeatReserver is the Events service, which owns the seats and the prices.
 type SeatReserver interface {
-	Reserve(ctx context.Context, orderID, eventID, userID string, items []models.OrderItem) ([]models.OrderItem, error)
+	Reserve(ctx context.Context, orderID, eventID, userID string, items []models.OrderItem) (*models.Reservation, error)
 	Release(ctx context.Context, orderID string) error
 }
 
@@ -129,19 +131,25 @@ func (s *OrderService) reserveAndSave(ctx context.Context, orderID, userID, even
 		return nil, err
 	}
 	var total int64
-	for _, item := range reserved {
+	for _, item := range reserved.Items {
 		total += int64(item.Quantity) * item.UnitPrice
 	}
 
 	return s.store.Create(ctx, &models.Order{
-		ID:        orderID,
-		UserID:    userID,
-		EventID:   eventID,
-		Status:    models.OrderPending,
-		Total:     total,
-		ExpiresAt: now.Add(ReservationTTL),
-		Items:     reserved,
+		ID:          orderID,
+		UserID:      userID,
+		EventID:     eventID,
+		Status:      models.OrderPending,
+		Total:       total,
+		ExpiresAt:   now.Add(ReservationTTL),
+		Items:       reserved.Items,
+		CancelUntil: reserved.CancelUntil,
 	})
+}
+
+// Update changes the invoice details of an order that is still pending or confirmed.
+func (s *OrderService) Update(ctx context.Context, id, userID string, changes models.OrderChanges) (*models.Order, error) {
+	return s.store.Update(ctx, id, userID, changes)
 }
 
 func (s *OrderService) Cancel(ctx context.Context, id, userID string) error {
@@ -160,6 +168,11 @@ func (s *OrderService) ConfirmPaid(ctx context.Context, messageID, orderID strin
 // CancelUnpaid applies payment.failed. messageID makes it safe to repeat.
 func (s *OrderService) CancelUnpaid(ctx context.Context, messageID, orderID string) error {
 	return s.store.CancelUnpaid(ctx, messageID, orderID)
+}
+
+// CancelForEvent applies event.updated of a cancelled event. messageID makes it safe to repeat.
+func (s *OrderService) CancelForEvent(ctx context.Context, messageID, eventID string) error {
+	return s.store.CancelForEvent(ctx, messageID, eventID)
 }
 
 // PublishPending publishes the events saved with past order changes.

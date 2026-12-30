@@ -28,15 +28,19 @@ func TestReserveUsesThePriceFromEvents(t *testing.T) {
 			t.Errorf("body = %v", body)
 		}
 		w.WriteHeader(http.StatusCreated)
-		w.Write([]byte(`{"items":[{"ticketTypeId":"t1","quantity":2,"unitPrice":2500}]}`))
+		w.Write([]byte(`{"items":[{"ticketTypeId":"t1","quantity":2,"unitPrice":2500}],"cancelUntil":"2027-01-10T20:00:00Z"}`))
 	}))
 	defer server.Close()
 
-	items, err := NewEvents(server.URL).Reserve(correlation.With(context.Background(), "corr-1"),
+	reserved, err := NewEvents(server.URL).Reserve(correlation.With(context.Background(), "corr-1"),
 		"o1", "e1", "u1", []models.OrderItem{{TicketTypeID: "t1", Quantity: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if reserved.CancelUntil == nil || reserved.CancelUntil.Day() != 10 {
+		t.Fatalf("cancelUntil = %v", reserved.CancelUntil)
+	}
+	items := reserved.Items
 	if len(items) != 1 || items[0].UnitPrice != 2500 || items[0].Quantity != 2 {
 		t.Fatalf("items = %+v", items)
 	}

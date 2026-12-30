@@ -24,6 +24,7 @@ async function findItems(client, orderId) {
 /**
  * Takes the seats of an order, all or nothing. Repeating an order id returns the
  * first reservation instead of taking more seats.
+ * @returns {Promise<{ cancelUntil: Date, items: object[] }>}
  * @throws {ReservationRefused}
  */
 export function reserve({ orderId, eventId, userId, items }) {
@@ -31,10 +32,12 @@ export function reserve({ orderId, eventId, userId, items }) {
     // Shared lock: many reservations at once, but not while the event is being
     // cancelled or moved. It also makes sure cancelling sees every ticket holder.
     const event = await client.query(
-      `SELECT 1 FROM events WHERE id = $1 AND status = 'published' AND starts_at > now() FOR SHARE`,
+      `SELECT coalesce(cancel_until, starts_at) AS cancel_until
+       FROM events WHERE id = $1 AND status = 'published' AND starts_at > now() FOR SHARE`,
       [eventId],
     );
     if (event.rowCount === 0) throw new ReservationRefused('EVENT_NOT_ON_SALE');
+    const cancelUntil = event.rows[0].cancel_until;
 
     const inserted = await client.query(
       `INSERT INTO reservations (order_id, event_id, user_id) VALUES ($1, $2, $3)
@@ -44,7 +47,7 @@ export function reserve({ orderId, eventId, userId, items }) {
     if (inserted.rowCount === 0) {
       const { rows } = await client.query('SELECT status FROM reservations WHERE order_id = $1', [orderId]);
       if (rows[0].status !== 'active') throw new ReservationRefused('ORDER_RELEASED');
-      return findItems(client, orderId);
+      return { cancelUntil, items: await findItems(client, orderId) };
     }
 
     // Same lock order in every transaction, so two orders can't deadlock
@@ -69,7 +72,7 @@ export function reserve({ orderId, eventId, userId, items }) {
         [orderId, ticketTypeId, quantity, taken.rows[0].price],
       );
     }
-    return findItems(client, orderId);
+    return { cancelUntil, items: await findItems(client, orderId) };
   });
 }
 
