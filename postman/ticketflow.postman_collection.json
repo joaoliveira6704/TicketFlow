@@ -2,7 +2,7 @@
   "info": {
     "name": "TicketFlow",
     "_postman_id": "b7d8d7f0-5f5a-4e2f-9e5a-4a4d0f0f0001",
-    "description": "TicketFlow API collection. Use with the Traefik gateway (http://localhost) or the direct service ports.\n\nThe universal Swagger UI is at http://localhost/api/docs and includes every implemented service.\n\nIdentity: in the full stack Traefik validates the JWT with users forwardAuth and sets X-User-Id / X-User-Role. Locally those headers are sent directly by the collection.\n\nSeeded ids (see README → Demo data): customer userId, organizerId (owner of the seeded events), venueId, eventId and ticketTypeId are pre-filled, so most requests work right after `docker compose up`.",
+    "description": "TicketFlow API collection. Use with the Traefik gateway (http://localhost) or the direct service ports.\n\nThe universal Swagger UI is at http://localhost/api/docs and includes every implemented service.\n\nIdentity: run Users → \"Login as …\" first. It saves {{token}}, sent as `Authorization: Bearer {{token}}` on every request (collection-level auth). Through the gateway, Traefik checks the token with Users (forwardAuth) and sets X-User-Id / X-User-Role itself, replacing any X-User-* headers a request sends; with no token the caller is anonymous. The X-User-* headers on requests only matter when calling a service's direct port.\n\nDemo logins (password {{demoPassword}}): {{customerEmail}}, {{organizerEmail}}, {{adminEmail}}.\n\nSeeded ids (see README → Demo data): customer userId, organizerId (owner of the seeded events), venueId, eventId and ticketTypeId are pre-filled, so most requests work right after `docker compose up`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,6 +10,7 @@
     { "key": "eventsDirectUrl", "value": "http://localhost:3002" },
     { "key": "ordersDirectUrl", "value": "http://localhost:8081" },
     { "key": "ticketsDirectUrl", "value": "http://localhost:8082" },
+    { "key": "usersDirectUrl", "value": "http://localhost:3001" },
     { "key": "userId", "value": "00000000-0000-0000-0000-000000000001" },
     { "key": "organizerId", "value": "33333333-3333-4333-8333-333333333333" },
     { "key": "adminId", "value": "44444444-4444-4444-8444-444444444444" },
@@ -19,7 +20,14 @@
     { "key": "ticketTypeId", "value": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" },
     { "key": "orderId", "value": "0a000000-0000-4000-8000-000000000002" },
     { "key": "ticketCode", "value": "TF-DEMO-0001" },
-    { "key": "availabilityDate", "value": "2027-01-01" }
+    { "key": "availabilityDate", "value": "2027-01-01" },
+    { "key": "token", "value": "" },
+    { "key": "newUserId", "value": "" },
+    { "key": "demoPassword", "value": "Password123!" },
+    { "key": "customerEmail", "value": "customer@ticketflow.dev" },
+    { "key": "organizerEmail", "value": "organizer@ticketflow.dev" },
+    { "key": "adminEmail", "value": "admin@ticketflow.dev" },
+    { "key": "newUserEmail", "value": "" }
   ],
   "item": [
     {
@@ -34,7 +42,20 @@
               "raw": "{{baseUrl}}/api/docs",
               "host": ["{{baseUrl}}"],
               "path": ["api", "docs"]
-            }
+            },
+            "auth": { "type": "noauth" }
+          }
+        },
+        {
+          "name": "Users OpenAPI (YAML)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/docs/users.yaml",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "docs", "users.yaml"]
+            },
+            "auth": { "type": "noauth" }
           }
         },
         {
@@ -45,7 +66,8 @@
               "raw": "{{baseUrl}}/api/docs/events.yaml",
               "host": ["{{baseUrl}}"],
               "path": ["api", "docs", "events.yaml"]
-            }
+            },
+            "auth": { "type": "noauth" }
           }
         },
         {
@@ -56,7 +78,8 @@
               "raw": "{{baseUrl}}/api/docs/orders.yaml",
               "host": ["{{baseUrl}}"],
               "path": ["api", "docs", "orders.yaml"]
-            }
+            },
+            "auth": { "type": "noauth" }
           }
         },
         {
@@ -67,6 +90,362 @@
               "raw": "{{baseUrl}}/api/docs/tickets.yaml",
               "host": ["{{baseUrl}}"],
               "path": ["api", "docs", "tickets.yaml"]
+            },
+            "auth": { "type": "noauth" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "description": "Registration, login (JWT) and user management. Run the folder top to bottom, or by hand:\n\n1. Register + \"Login as new user\" → profile and password requests act on that new account.\n2. \"Login as customer / organizer / admin\" → saves {{token}} for the seeded demo accounts (password {{demoPassword}}). Every gateway request in the collection sends it as a Bearer token.\n3. Admin requests need \"Login as admin\".",
+      "item": [
+        {
+          "name": "Health (direct)",
+          "request": {
+            "method": "GET",
+            "auth": { "type": "noauth" },
+            "url": {
+              "raw": "{{usersDirectUrl}}/health",
+              "host": ["{{usersDirectUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "Register",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('created', () => pm.response.to.have.status(201));",
+                  "const { id, email } = pm.response.json();",
+                  "for (const [k, v] of [['newUserId', id], ['newUserEmail', email]]) {",
+                  "  pm.collectionVariables.set(k, v);",
+                  "  if (pm.environment.name) pm.environment.set(k, v);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "Public. Always creates a customer, with a random email so it can be re-run. Saves {{newUserId}} and {{newUserEmail}} (password Password123!).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user{{$randomInt}}@example.com\",\n  \"password\": \"Password123!\",\n  \"name\": \"{{$randomFullName}}\"\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Login as new user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const { token, user } = pm.response.json();",
+                  "// Collection variable, plus the environment one if an environment is selected (it takes precedence)",
+                  "pm.collectionVariables.set('token', token);",
+                  "if (pm.environment.name) pm.environment.set('token', token);",
+                  "console.log(`token saved for ${user.email} (${user.role})`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "Public. Saves the JWT in {{token}}; every gateway request in this collection sends it as `Authorization: Bearer {{token}}`. Valid for 1 hour.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newUserEmail}}\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Get my profile",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "me"]
+            }
+          }
+        },
+        {
+          "name": "Update my profile",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "Only name can be changed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"New Display Name\"\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "me"]
+            }
+          }
+        },
+        {
+          "name": "Change my password",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "204 on success. Run after \"Login as new user\", so the seeded demo accounts keep their password.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"Password123!\",\n  \"newPassword\": \"NewPassword456!\"\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me/password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "me", "password"]
+            }
+          }
+        },
+        {
+          "name": "Login as customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const { token, user } = pm.response.json();",
+                  "// Collection variable, plus the environment one if an environment is selected (it takes precedence)",
+                  "pm.collectionVariables.set('token', token);",
+                  "if (pm.environment.name) pm.environment.set('token', token);",
+                  "console.log(`token saved for ${user.email} (${user.role})`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "Public. Saves the JWT in {{token}}; every gateway request in this collection sends it as `Authorization: Bearer {{token}}`. Valid for 1 hour.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Login as organizer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const { token, user } = pm.response.json();",
+                  "// Collection variable, plus the environment one if an environment is selected (it takes precedence)",
+                  "pm.collectionVariables.set('token', token);",
+                  "if (pm.environment.name) pm.environment.set('token', token);",
+                  "console.log(`token saved for ${user.email} (${user.role})`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "Public. Saves the JWT in {{token}}; every gateway request in this collection sends it as `Authorization: Bearer {{token}}`. Valid for 1 hour.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{organizerEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Login as admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('logged in', () => pm.response.to.have.status(200));",
+                  "const { token, user } = pm.response.json();",
+                  "// Collection variable, plus the environment one if an environment is selected (it takes precedence)",
+                  "pm.collectionVariables.set('token', token);",
+                  "if (pm.environment.name) pm.environment.set('token', token);",
+                  "console.log(`token saved for ${user.email} (${user.role})`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "Public. Saves the JWT in {{token}}; every gateway request in this collection sends it as `Authorization: Bearer {{token}}`. Valid for 1 hour.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Verify token (what the gateway calls)",
+          "request": {
+            "method": "GET",
+            "description": "Normally only Traefik calls this. 200 with X-User-Id / X-User-Role headers for a valid token, 200 with no headers when no token is sent, 401 for a bad or expired token.",
+            "url": {
+              "raw": "{{baseUrl}}/api/users/auth/verify",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "auth", "verify"]
+            }
+          }
+        },
+        {
+          "name": "List users (admin)",
+          "request": {
+            "method": "GET",
+            "description": "Admin only.",
+            "url": {
+              "raw": "{{baseUrl}}/api/users?limit=20&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users"],
+              "query": [
+                { "key": "role", "value": "customer", "disabled": true },
+                { "key": "active", "value": "true", "disabled": true },
+                { "key": "search", "value": "demo", "disabled": true },
+                { "key": "limit", "value": "20" },
+                { "key": "offset", "value": "0" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get user by id (admin)",
+          "request": {
+            "method": "GET",
+            "description": "Admin only.",
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{userId}}"]
+            }
+          }
+        },
+        {
+          "name": "Change role (admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "Admin only. Applies at once, also to tokens already issued. Admins cannot change their own role (403 CANNOT_MODIFY_SELF). Uses the user created by Register.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"organizer\"\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{newUserId}}/role",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{newUserId}}", "role"]
+            }
+          }
+        },
+        {
+          "name": "Change status (admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "description": "Admin only. active=false deactivates: the user cannot log in and their tokens stop working at once. Uses the user created by Register.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": false\n}",
+              "options": {
+                "raw": { "language": "json" }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{newUserId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{newUserId}}", "status"]
             }
           }
         }
@@ -113,8 +492,16 @@
                 { "key": "category", "value": "music", "disabled": true },
                 { "key": "venueId", "value": "{{venueId}}", "disabled": true },
                 { "key": "status", "value": "published", "disabled": true },
-                { "key": "from", "value": "2026-12-01T00:00:00Z", "disabled": true },
-                { "key": "to", "value": "2027-12-31T23:59:59Z", "disabled": true },
+                {
+                  "key": "from",
+                  "value": "2026-12-01T00:00:00Z",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "2027-12-31T23:59:59Z",
+                  "disabled": true
+                },
                 { "key": "limit", "value": "20" },
                 { "key": "offset", "value": "0" }
               ]
@@ -288,10 +675,7 @@
                 "description": "admin only"
               }
             ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"capacity\": 4100\n}"
-            },
+            "body": { "mode": "raw", "raw": "{\n  \"capacity\": 4100\n}" },
             "url": {
               "raw": "{{baseUrl}}/api/events/venues/{{venueId}}",
               "host": ["{{baseUrl}}"],
@@ -331,7 +715,13 @@
             "url": {
               "raw": "{{baseUrl}}/api/events/venues/{{venueId}}/availability?date={{availabilityDate}}",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "events", "venues", "{{venueId}}", "availability"],
+              "path": [
+                "api",
+                "events",
+                "venues",
+                "{{venueId}}",
+                "availability"
+              ],
               "query": [
                 { "key": "date", "value": "{{availabilityDate}}" }
               ]
@@ -525,5 +915,11 @@
         }
       ]
     }
-  ]
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{token}}", "type": "string" }
+    ]
+  }
 }

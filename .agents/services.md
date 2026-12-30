@@ -15,8 +15,25 @@ Replace A / B / C with team member names.
 
 Registration, login, JWT issuing and verification, profiles, roles (`customer`, `organizer`, `admin`).
 
-- Passwords hashed with bcrypt. Email unique (DB constraint).
-- Exposes `GET /auth/verify` for Traefik `forwardAuth`: returns 200 + user headers (`X-User-Id`, `X-User-Role`) or 401.
+- Passwords hashed with bcrypt (`bcryptjs`, cost 10; 8–72 characters). Email unique and stored lowercase (DB constraint).
+- JWT: HS256 with `JWT_SECRET`, 1 hour, claims `sub` (user id), `role`, `email`, `iss: ticketflow-users`. No refresh token.
+- Exposes `GET /api/users/auth/verify` for Traefik `forwardAuth`:
+  - valid token of an active user → 200 + `X-User-Id`, `X-User-Role` (role read from the DB);
+  - no `Authorization` header → 200 with no identity headers (anonymous);
+  - bad/expired token, unknown or deactivated user → 401.
+- Sign-up always creates a `customer`; only an admin changes roles. Users are deactivated (`active = false`), never deleted. Admins cannot change their own role or status.
+
+| Method + path | Access | Notes |
+| --- | --- | --- |
+| `POST /api/users/auth/register` | public | 201 + `Location`; 409 `EMAIL_TAKEN` |
+| `POST /api/users/auth/login` | public | `{ token, tokenType, expiresIn, user }`; 401 `INVALID_CREDENTIALS` (wrong email or password), 403 `ACCOUNT_DISABLED` |
+| `GET /api/users/auth/verify` | gateway | see above |
+| `GET` / `PATCH /api/users/me` | logged in | PATCH changes `name` only |
+| `PATCH /api/users/me/password` | logged in | 204; 401 `INVALID_CREDENTIALS` if the current password is wrong |
+| `GET /api/users` | admin | filters `role`, `active`, `search`, `limit`, `offset` |
+| `GET /api/users/{id}` | admin | 404 `USER_NOT_FOUND` |
+| `PATCH /api/users/{id}/role` | admin | 403 `CANNOT_MODIFY_SELF` |
+| `PATCH /api/users/{id}/status` | admin | `{ active }`; 403 `CANNOT_MODIFY_SELF` |
 
 ## events
 
