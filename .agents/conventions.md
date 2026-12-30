@@ -36,7 +36,7 @@ All services return the same error body:
 
 ## API docs
 
-- Node: `swagger-jsdoc` + `swagger-ui-express`, served at `/docs`.
+- Node: a `swagger.yaml` per service, shown together at `/api/docs`. Payments also builds its own page with `swagger-jsdoc`.
 - Go: `swaggo`, served at `/docs`.
 - Spec must match the real endpoints. Update it in the same commit.
 

@@ -39,8 +39,9 @@ Registration, login, JWT issuing and verification, profiles, roles (`customer`, 
 
 Venues, events, ticket types (name, price, capacity, available seats), search.
 
-- GraphQL endpoint `/graphql`: event with venue and ticket availability in one query.
-- Internal endpoint used by Orders to reserve and release seats. Seat changes must be atomic:
+- GraphQL endpoint `/api/events/graphql`: event with venue and ticket availability in one query.
+- Ticket types and prices belong here. Orders copies the price Events returns; it never trusts one from the client.
+- Internal endpoints, used only by Orders and never routed by the gateway: `POST /internal/reservations` (all items or none) and `DELETE /internal/reservations/{orderId}`. Both are idempotent per order. Seat changes must be atomic:
   `UPDATE ticket_types SET available_seats = available_seats - $n WHERE id = $id AND available_seats >= $n`.
 - Publishes `event.updated` when an event changes or is cancelled.
 
@@ -50,13 +51,16 @@ Reservations, orders, reservation expiry (10 minutes), sales stats per event.
 
 - Order states: `pending → confirmed | cancelled | expired`, `confirmed → cancelled` (refunded by Payments).
 - High concurrency during sales peaks. Never check-then-update; rely on the atomic update in Events.
-- A background goroutine expires `pending` orders older than 10 minutes and releases seats.
+- A background goroutine expires `pending` orders older than 10 minutes.
+- Seats are released through the `seat_releases` table: the release is saved first and retried until Events confirms it, so seats are not lost when Events or Orders is down.
+- Without Events no order can be created (503 `EVENTS_UNAVAILABLE`); reading and cancelling orders still work.
 
 ## tickets (Go)
 
 Ticket issuing with a unique code (QR), "my tickets", entrance validation.
 
 - Ticket states: `valid → used | cancelled`.
+- Every endpoint needs a logged-in user. `GET /api/tickets/{code}` answers 404 unless the caller owns the ticket or is an organizer/admin; only organizers and admins can validate.
 - Validation must succeed only once:
   `UPDATE tickets SET status = 'used', used_at = now() WHERE code = $code AND status = 'valid'` (0 rows = reject).
 
@@ -70,6 +74,10 @@ Simulated payments and refunds.
 ## notifications
 
 Consumes all domain events and records/sends notifications (email simulated or logged). History per user.
+
+## frontend
+
+Static demo app (plain HTML/CSS/JS served by nginx) at `/`, in `frontend/`. It has no logic of its own: it only calls the API through the gateway. Never insert API text as HTML.
 
 ## Endpoint conventions (all services)
 

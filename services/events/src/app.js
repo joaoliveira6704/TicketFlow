@@ -3,14 +3,16 @@
 import express from 'express';
 import routes from './routes/index.js';
 import { correlationId } from './middlewares/correlationId.js';
+import { requestLogger } from './middlewares/requestLogger.js';
 import { notFound } from './middlewares/notFound.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 
 const app = express();
 
 app.disable('x-powered-by');
+app.use(correlationId); // before the logger, so every log line has the id
+app.use(requestLogger);
 app.use(express.json());
-app.use(correlationId);
 
 app.get('/health', (req, res) => res.status(200).json({ status: 'ok' }));
 

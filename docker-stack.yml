@@ -10,6 +10,7 @@
 #   for s in users events orders tickets payments notifications; do
 #     docker build -t ticketflow/$s:latest services/$s
 #   done
+#   docker build -t ticketflow/frontend:latest frontend
 #   docker stack deploy -c docker-stack.yml ticketflow
 
 services:
@@ -21,7 +22,11 @@ services:
     command:
       - "--providers.swarm=true"
       - "--providers.swarm.exposedbydefault=false"
+      - "--providers.swarm.refreshseconds=5"
       - "--entrypoints.web.address=:80"
+      # When a replica dies, give up on it after 1 s and retry on another one
+      - "--entrypoints.web.http.middlewares=retry@swarm"
+      - "--serverstransport.forwardingtimeouts.dialtimeout=1s"
       - "--api.dashboard=true"
       - "--api.insecure=true"
       - "--ping=true"
@@ -216,6 +221,80 @@ services:
         window: 120s
 
   # ---------------------------------------------------------------------------
+  # Demo data (one-shot on deploy; retry until the schema exists). Same idempotent
+  # SQL as docker-compose.yml. It creates the demo logins, including the first
+  # admin: without one nobody could create venues or promote organizers.
+  # Remove these services for a deploy without demo accounts.
+  # ---------------------------------------------------------------------------
+  users-seed:
+    image: postgres:17-alpine
+    environment:
+      PGPASSWORD: ticketflow
+    command: ["psql", "-h", "users-db", "-U", "ticketflow", "-d", "users", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    volumes:
+      - ./services/users/scripts:/seed:ro
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 20
+        window: 120s
+
+  events-seed:
+    image: postgres:17-alpine
+    environment:
+      PGPASSWORD: ticketflow
+    command: ["psql", "-h", "events-db", "-U", "ticketflow", "-d", "events", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    volumes:
+      - ./services/events/scripts:/seed:ro
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 20
+        window: 120s
+
+  orders-seed:
+    image: postgres:17-alpine
+    environment:
+      PGPASSWORD: ticketflow
+    command: ["psql", "-h", "orders-db", "-U", "ticketflow", "-d", "orders", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    volumes:
+      - ./services/orders/scripts:/seed:ro
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 20
+        window: 120s
+
+  tickets-seed:
+    image: postgres:17-alpine
+    environment:
+      PGPASSWORD: ticketflow
+    command: ["psql", "-h", "tickets-db", "-U", "ticketflow", "-d", "tickets", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    volumes:
+      - ./services/tickets/scripts:/seed:ro
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 20
+        window: 120s
+
+  # ---------------------------------------------------------------------------
   # Application services
   # ---------------------------------------------------------------------------
 
@@ -243,6 +322,9 @@ services:
         - "traefik.http.middlewares.auth.forwardauth.address=http://users:3000/api/users/auth/verify"
         - "traefik.http.middlewares.auth.forwardauth.authresponseheaders=X-User-Id,X-User-Role"
         - "traefik.http.middlewares.auth.forwardauth.trustforwardheader=true"
+        # Used by the whole "web" entrypoint. Only retries requests that never reached a replica.
+        - "traefik.http.middlewares.retry.retry.attempts=4"
+        - "traefik.http.middlewares.retry.retry.initialinterval=100ms"
         # service
         - "traefik.http.services.users.loadbalancer.server.port=3000"
         # public: login/register/verify
@@ -297,6 +379,7 @@ services:
       PORT: "8080"
       DATABASE_URL: postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      EVENTS_URL: http://events:3000
       JWT_SECRET: change-me
       LOG_LEVEL: info
     networks:
@@ -415,6 +498,26 @@ services:
         - "traefik.http.routers.notifications.entrypoints=web"
         - "traefik.http.routers.notifications.service=notifications"
         - "traefik.http.routers.notifications.middlewares=auth@swarm"
+
+  # Simple web app to try the platform by hand, at http://<host>/
+  frontend:
+    image: ticketflow/frontend:latest
+    networks:
+      - ticketflow
+    deploy:
+      replicas: 2
+      update_config:
+        order: start-first
+      restart_policy:
+        condition: on-failure
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.services.frontend.loadbalancer.server.port=8080"
+        # Lowest priority: every /api/... router wins over it
+        - "traefik.http.routers.frontend.rule=PathPrefix(`/`)"
+        - "traefik.http.routers.frontend.entrypoints=web"
+        - "traefik.http.routers.frontend.service=frontend"
+        - "traefik.http.routers.frontend.priority=1"
 
   # Single Swagger UI for the whole platform at /api/docs.
   # Each service still serves its raw OpenAPI spec; this page loads them all.

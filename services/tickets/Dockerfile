@@ -23,4 +23,6 @@ EXPOSE 8080
 # Run as an unprivileged user
 USER 65532:65532
 
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 CMD ["/tickets", "-healthcheck"]
+
 ENTRYPOINT ["/tickets"]

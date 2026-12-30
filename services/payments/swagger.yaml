@@ -1,6 +1,11 @@
 # Shared OpenAPI components. Paths are documented with @openapi JSDoc blocks in src/routes/.
 components:
   securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token from POST /api/users/auth/login. Checked by the gateway, not by this service.
     gatewayUser:
       type: apiKey
       in: header

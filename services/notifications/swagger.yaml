@@ -14,8 +14,9 @@ info:
     the message is written to the service log. Admins can also send a manual notification.
 
     **Who is calling.** The API Gateway (Traefik) validates the JWT and passes the caller in two headers:
-    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Until the gateway is in place,
-    send them yourself. Every endpoint except the docs needs `X-User-Id`.
+    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Through
+    the gateway, click **Authorize** and paste a token: Traefik sets the headers itself. Only fill them in when
+    calling the service port directly. Every endpoint except the docs needs `X-User-Id`.
 
     **Errors** always have the same body: `{ "error": { "code": "NOTIFICATION_NOT_FOUND", "message": "..." } }`.
 servers:
@@ -26,6 +27,10 @@ tags:
     description: The caller's notifications.
   - name: Health
     description: Used by Docker / Swarm to check the service is alive.
+
+security:
+  - bearerAuth: []
+  - {}
 
 paths:
   /api/notifications:
@@ -151,6 +156,13 @@ paths:
                   status: { type: string, example: ok }
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token from POST /api/users/auth/login. Checked by the gateway, not by this service.
+
   parameters:
     Id:
       name: id
@@ -160,7 +172,7 @@ components:
     UserIdRequired:
       name: X-User-Id
       in: header
-      required: true
+      required: false
       description: The caller's user id (set by the gateway). Missing → 401 `UNAUTHENTICATED`.
       schema: { type: string, format: uuid }
     UserRole:

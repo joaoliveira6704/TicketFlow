@@ -34,6 +34,8 @@
           dom_id: "#swagger-ui",
           deepLinking: true,
           displayRequestDuration: true,
+          // Keep the token when switching between services
+          persistAuthorization: true,
           presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
           plugins: [SwaggerUIBundle.plugins.DownloadUrl],
           layout: "StandaloneLayout",

@@ -8,10 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/rs/zerolog/log"
 
 	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/models"
 )
@@ -43,7 +43,7 @@ func Run(ctx context.Context, url string, service Service) {
 		if ctx.Err() != nil {
 			return
 		}
-		log.Printf("tickets messaging: %v, reconnecting in %s", err, reconnectDelay)
+		log.Warn().Err(err).Stringer("retryIn", reconnectDelay).Msg("RabbitMQ session ended, reconnecting")
 
 		select {
 		case <-ctx.Done():
@@ -77,7 +77,7 @@ func runSession(ctx context.Context, url string, service Service) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("tickets messaging: consuming %s", Queue)
+	log.Info().Str("queue", Queue).Msg("consuming events")
 
 	// Stop consuming and publishing together: both use this connection
 	ctx, cancel := context.WithCancel(ctx)
@@ -174,6 +174,7 @@ func publish(ctx context.Context, channel *amqp.Channel, event models.Event) err
 	if !acked {
 		return fmt.Errorf("RabbitMQ rejected %s", event.Type)
 	}
-	log.Printf("tickets messaging: published %s messageId=%s correlationId=%s", event.Type, event.ID, event.CorrelationID)
+	log.Info().Str("eventType", event.Type).Str("messageId", event.ID).
+		Str("correlationId", event.CorrelationID).Msg("event published")
 	return nil
 }

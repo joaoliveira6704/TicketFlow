@@ -15,7 +15,7 @@ export function errorHandler(err, req, res, next) {
     return res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Request body is not valid JSON' } });
   }
 
-  // TODO(later): use the shared Pino logger
-  console.error({ message: 'Unhandled error', correlationId: req.correlationId, error: err.stack || String(err) });
+  // pino-http logs the 500 line; this adds the stack trace
+  req.log?.error({ err }, 'Unhandled error');
   return res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong' } });
 }

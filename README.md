@@ -8,7 +8,7 @@ Final project for **Serviços e Interfaces para a Cloud** — Licenciatura em Te
 
 ```mermaid
 flowchart LR
-    C[Client / Postman] -->|HTTPS + JWT| GW[API Gateway - Traefik]
+    C[Frontend / Postman] -->|HTTP + JWT| GW[API Gateway - Traefik]
     GW --> U[Users]
     GW --> E[Events]
     GW --> O[Orders]
@@ -40,7 +40,7 @@ All requests go through the Traefik gateway, which validates the JWT. Each servi
 - Docker 24+ with Docker Compose v2
 - Git
 - Postman (to run the API collection)
-- Optional, only to run tests outside Docker: Node.js 20+ and Go 1.27+
+- Optional, only to run tests outside Docker: Node.js 22.18+ and Go 1.27+
 
 ## Quick start (local, Docker Compose)
 
@@ -55,7 +55,7 @@ docker compose up -d --build
 docker compose ps        # all services should be "healthy"
 ```
 
-The app is available at **http://localhost**.
+Open **http://localhost** for the demo frontend: it has one-click demo logins and exercises every service (see [frontend/README.md](frontend/README.md)). The API is under `http://localhost/api`.
 
 `docker compose up` also runs four one-shot seed containers (`users-seed`, `events-seed`, `orders-seed`, `tickets-seed`). They exit with code 0 and are safe to run again; see [Demo data](#demo-data).
 
@@ -77,12 +77,13 @@ Demo logins (all with the password `Password123!`):
 | --- | --- |
 | Event 1 — Jazz Night (music) | `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa` |
 | Event 2 — Comedy Gala (comedy) | `cccccccc-cccc-cccc-cccc-cccccccccccc` |
+| Jazz Night ticket types: General, VIP | `bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb`, `dddddddd-dddd-dddd-dddd-dddddddddddd` |
 | Confirmed order (with tickets) | `0a000000-0000-4000-8000-000000000002` |
 | Seeded ticket code | `TF-DEMO-0001` |
 
 The seeds live in `services/<service>/scripts/seed.sql` and use `ON CONFLICT DO NOTHING`, so they can be applied again without duplicating rows. The Postman `local` environment already uses the seeded ids and demo logins.
 
-> Ticket types are not owned by the Events service yet (RF07), so the `ticketTypeId` values in Orders/Tickets are placeholders.
+> Running the Events seed again moves demo events that are already over to a future date, so they can always be booked.
 
 To rebuild the databases from scratch (deletes all data):
 
@@ -101,6 +102,7 @@ docker swarm init
 for s in users events orders tickets payments notifications; do
   docker build -t ticketflow/$s:latest services/$s
 done
+docker build -t ticketflow/frontend:latest frontend
 
 # 3. deploy the stack
 docker stack deploy -c docker-stack.yml ticketflow
@@ -108,6 +110,10 @@ docker stack deploy -c docker-stack.yml ticketflow
 # 4. check it
 docker stack services ticketflow
 ```
+
+Swarm ignores `depends_on`, so some services restart a few times until their database is ready; give the first deploy about a minute. The `*-seed` and `*-migrate` services run once and then show `0/1`: that is expected. The demo logins are the same as in Compose.
+
+Stop the Compose version first (`docker compose down`): both use ports 80 and 8080.
 
 > On a multi-node Swarm, push the images to a registry (e.g. Docker Hub) and update the image names in `docker-stack.yml`, so every node can pull them.
 
@@ -134,6 +140,7 @@ The orders image is a multi-stage build: it compiles a static Go binary with `go
 
 | What | URL |
 | --- | --- |
+| Frontend | http://localhost |
 | API (gateway) | http://localhost/api/... |
 | Swagger — all services | http://localhost/api/docs |
 | GraphQL (events) | http://localhost/api/events/graphql |
@@ -141,9 +148,8 @@ The orders image is a multi-stage build: it compiles a static Go binary with `go
 | RabbitMQ management | http://localhost:15672 (guest / guest) |
 
 Everything docs-related is under `/api/docs`: the Swagger UI plus the raw OpenAPI specs
-`/api/docs/events.yaml`, `/api/docs/orders.yaml`, `/api/docs/tickets.yaml` and `/api/docs/notifications.yaml`.
+`/api/docs/users.yaml`, `/api/docs/events.yaml`, `/api/docs/orders.yaml`, `/api/docs/tickets.yaml` and `/api/docs/notifications.yaml`.
 Payments generates its spec at `/api/payments/docs.json`.
-`/api/docs/users.yaml`, `/api/docs/events.yaml`, `/api/docs/orders.yaml` and `/api/docs/tickets.yaml`.
 
 ## Try it
 
@@ -164,13 +170,17 @@ curl http://localhost/api/events -H "Authorization: Bearer $TOKEN"
 
 ### Postman
 
-1. Import `postman/ticketflow.postman_collection.json`.
-2. Import an environment from `postman/environments/` (`local` or `swarm`) and select it.
-3. The `local` environment is pre-filled with the seeded demo ids, so the collection works right after `docker compose up`.
-4. The collection covers every implemented endpoint, organised by service: **Events** (events, venues, docs), **Orders**, **Tickets**, **Payments** and **Notifications**. Identity headers (`X-User-Id` / `X-User-Role`) are sent directly because the local compose file has no Users service yet.
-3. The `local` environment is pre-filled with the seeded demo ids and logins, so the collection works right after `docker compose up`.
-4. Run **Users → Login as customer / organizer / admin** first. It saves the JWT in `{{token}}`, which every request sends as a Bearer token (collection-level auth). Pick the login that matches what you want to try: creating events needs the organizer, managing users needs the admin.
-5. The collection covers every implemented endpoint, organised by service: **Users**, **Events** (events, venues, docs), **Orders** and **Tickets**. Through the gateway, Traefik sets `X-User-Id` / `X-User-Role` from the token and ignores the ones a request sends; those headers only matter on the "direct" requests to a service's own port.
+1. Import `postman/ticketflow.postman_collection.json` and an environment from `postman/environments/` (`local` or `swarm`), and select the environment.
+2. Run the whole collection (**Run collection**). It logs in, creates its own venue, event and ticket types, buys, pays, validates and refunds tickets, and checks every response, so it can run as often as you like.
+3. To send single requests, run folder **1. Users** first: it saves the tokens the other requests use.
+
+Traefik sets `X-User-Id` / `X-User-Role` from the token and ignores the ones a client sends. Folder **9. Gateway security** checks that. The folder **Health (direct ports, local only)** calls the services' own ports, so skip it on Swarm.
+
+From the command line:
+
+```bash
+npx newman run postman/ticketflow.postman_collection.json -e postman/environments/local.postman_environment.json
+```
 
 ## Demo: scaling and fault tolerance
 
@@ -185,7 +195,7 @@ docker ps --filter name=ticketflow_events
 docker kill <container-id>
 docker service ps ticketflow_events
 
-# requests keep working during the failure
+# requests keep working during the failure: Traefik retries on another replica
 curl http://localhost/api/events
 ```
 
@@ -201,6 +211,7 @@ Each service reads its config from environment variables. See `services/<service
 | `DATABASE_URL` | users, events, orders, tickets | `postgres://user:pass@users-db:5432/users` |
 | `MONGO_URL` | payments, notifications | `mongodb://payments-db:27017/payments` |
 | `RABBITMQ_URL` | events, orders, tickets, payments, notifications | `amqp://guest:guest@rabbitmq:5672` |
+| `EVENTS_URL` | orders | `http://events:3000` |
 | `ORDERS_URL` | payments | `http://orders:8080` |
 | `PAYMENT_SUCCESS_RATE` | payments | `0.9` |
 | `JWT_SECRET` | all | `change-me` |
@@ -223,6 +234,9 @@ Tests run on every push and pull request (`.github/workflows/tests.yml`). To run
 # Node services
 cd services/users && npm install && npm test
 
+# Events tests need PostgreSQL and EMPTY the database in DATABASE_URL: use a separate one
+cd services/events && npm install && DATABASE_URL=postgres://... npm test
+
 # Go services (with race detector)
 cd services/orders && go test -race ./...
 ```
@@ -233,7 +247,7 @@ cd services/orders && go test -race ./...
 ticketflow/
 ├── .agents/            # context for AI coding agents (see AGENTS.md)
 ├── .github/workflows/  # CI
-├── gateway/            # Traefik configuration
+├── frontend/           # demo web app (static, nginx)
 ├── docs/               # report and diagrams
 ├── postman/            # API collection and environments
 ├── services/

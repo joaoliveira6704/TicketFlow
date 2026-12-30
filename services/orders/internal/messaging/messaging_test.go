@@ -29,7 +29,38 @@ const (
 	userID = "00000000-0000-0000-0000-000000000001"
 )
 
+// fakeEvents stands in for the Events service and remembers the released orders.
+type fakeEvents struct {
+	mu       sync.Mutex
+	err      error
+	released []string
+}
+
+func (f *fakeEvents) Reserve(_ context.Context, _, _, _ string, items []models.OrderItem) ([]models.OrderItem, error) {
+	priced := make([]models.OrderItem, len(items))
+	for i, item := range items {
+		item.UnitPrice = 2500
+		priced[i] = item
+	}
+	return priced, nil
+}
+
+func (f *fakeEvents) Release(_ context.Context, orderID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.released = append(f.released, orderID)
+	return nil
+}
+
 func newService(t *testing.T) (*services.OrderService, *pgxpool.Pool) {
+	t.Helper()
+	return newServiceWith(t, &fakeEvents{})
+}
+
+func newServiceWith(t *testing.T, events *fakeEvents) (*services.OrderService, *pgxpool.Pool) {
 	t.Helper()
 	rawURL := os.Getenv("DATABASE_URL")
 	if rawURL == "" {
@@ -66,7 +97,7 @@ func newService(t *testing.T) (*services.OrderService, *pgxpool.Pool) {
 			t.Fatalf("%s: %v", file, err)
 		}
 	}
-	return services.NewOrderService(models.NewOrderModel(pool)), pool
+	return services.NewOrderService(models.NewOrderModel(pool), events), pool
 }
 
 func createOrder(t *testing.T, service *services.OrderService, now time.Time) *models.Order {
@@ -74,7 +105,7 @@ func createOrder(t *testing.T, service *services.OrderService, now time.Time) *m
 	order, err := service.Create(correlation.With(context.Background(), "corr-1"), userID, services.CreateInput{
 		EventID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
 		Items: []services.CreateItemInput{
-			{TicketTypeID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", Quantity: 2, UnitPrice: 2500},
+			{TicketTypeID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", Quantity: 2},
 		},
 	}, now)
 	if err != nil {
@@ -275,6 +306,86 @@ func TestFailedPublishKeepsTheEvent(t *testing.T) {
 		t.Fatalf("error = %v, want %v", err, broken)
 	}
 	wantTypes(t, drain(t, service), models.EventOrderCreated)
+}
+
+func TestSeatsAreReleasedOnce(t *testing.T) {
+	events := &fakeEvents{}
+	service, _ := newServiceWith(t, events)
+	ctx := context.Background()
+	releaseAll := func(want ...string) {
+		t.Helper()
+		events.released = nil
+		if _, err := service.ReleaseOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(events.released) != len(want) || (len(want) == 1 && events.released[0] != want[0]) {
+			t.Fatalf("released = %v, want %v", events.released, want)
+		}
+	}
+
+	confirmed := createOrder(t, service, time.Now())
+	if err := service.ConfirmPaid(ctx, message1, confirmed.ID); err != nil {
+		t.Fatal(err)
+	}
+	releaseAll() // a paid order keeps its seats
+
+	if err := service.Cancel(ctx, confirmed.ID, userID); err != nil {
+		t.Fatal(err)
+	}
+	releaseAll(confirmed.ID)
+	releaseAll()
+
+	declined := createOrder(t, service, time.Now())
+	if err := service.CancelUnpaid(ctx, message2, declined.ID); err != nil {
+		t.Fatal(err)
+	}
+	releaseAll(declined.ID)
+
+	expired := createOrder(t, service, time.Now().Add(-time.Hour))
+	if n, err := service.ExpireOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("ExpireOnce = (%d, %v), want (1, nil)", n, err)
+	}
+	// Events is down: the release waits in the database
+	events.err = errors.New("events is down")
+	if _, err := service.ReleaseOnce(ctx); err == nil {
+		t.Fatal("ReleaseOnce returned no error while Events is down")
+	}
+	events.err = nil
+	releaseAll(expired.ID)
+}
+
+func TestPlannedReleaseAndSavedOrder(t *testing.T) {
+	_, pool := newService(t)
+	model := models.NewOrderModel(pool)
+	ctx := correlation.With(context.Background(), "corr-1")
+	released := 0
+	count := func(context.Context, string) error { released++; return nil }
+	order := &models.Order{ID: message1, UserID: userID, EventID: message2, Status: models.OrderPending, ExpiresAt: time.Now()}
+
+	// The seats were already given back, so the late order is refused
+	if err := model.PlanRelease(ctx, order.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := model.ReleaseSeats(ctx, 10, count); err != nil || released != 1 {
+		t.Fatalf("released = %d, err = %v", released, err)
+	}
+	if _, err := model.Create(ctx, order); err == nil {
+		t.Fatal("Create saved an order without seats")
+	}
+
+	// A saved order never loses its seats, even if the caller thinks saving failed
+	if err := model.PlanRelease(ctx, order.ID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := model.Create(ctx, order); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.PlanRelease(ctx, order.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := model.ReleaseSeats(ctx, 10, count); err != nil || released != 1 {
+		t.Fatalf("released = %d, err = %v", released, err)
+	}
 }
 
 func TestInvalidMessagesAreRejected(t *testing.T) {

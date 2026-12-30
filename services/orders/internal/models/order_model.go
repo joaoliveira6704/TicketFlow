@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/correlation"
 )
 
 var (
@@ -15,6 +17,12 @@ var (
 	ErrConflict      = errors.New("conflict")
 	ErrValidation    = errors.New("validation")
 	ErrDuplicateItem = errors.New("duplicate item")
+
+	// Answers of the Events service when reserving seats
+	ErrSoldOut            = errors.New("sold out")
+	ErrEventNotOnSale     = errors.New("event not on sale")
+	ErrTicketTypeNotFound = errors.New("ticket type not found")
+	ErrEventsUnavailable  = errors.New("events service unavailable")
 )
 
 // OrderModel provides persistence for orders and their items.
@@ -76,7 +84,8 @@ func (m *OrderModel) FindByID(ctx context.Context, id string) (*Order, error) {
 
 // Create inserts the order and its items in one transaction, so an order is
 // never persisted without the items that justify its total, nor without its
-// order.created event.
+// order.created event. It also drops the release planned with PlanRelease: if that
+// already ran, the seats are gone and the order is refused.
 func (m *OrderModel) Create(ctx context.Context, order *Order) (*Order, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
@@ -84,12 +93,20 @@ func (m *OrderModel) Create(ctx context.Context, order *Order) (*Order, error) {
 	}
 	defer tx.Rollback(ctx)
 
+	tag, err := tx.Exec(ctx, `DELETE FROM seat_releases WHERE order_id = $1::uuid`, order.ID)
+	if err != nil {
+		return nil, fmt.Errorf("keep reserved seats: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, fmt.Errorf("seats of order %s were already released", order.ID)
+	}
+
 	err = tx.QueryRow(ctx, `
-		INSERT INTO orders (user_id, event_id, status, total, expires_at)
-		VALUES ($1::uuid, $2::uuid, $3, $4, $5)
-		RETURNING id::text, created_at, updated_at`,
-		order.UserID, order.EventID, string(order.Status), order.Total, order.ExpiresAt,
-	).Scan(&order.ID, &order.CreatedAt, &order.UpdatedAt)
+		INSERT INTO orders (id, user_id, event_id, status, total, expires_at)
+		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6)
+		RETURNING created_at, updated_at`,
+		order.ID, order.UserID, order.EventID, string(order.Status), order.Total, order.ExpiresAt,
+	).Scan(&order.CreatedAt, &order.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert order: %w", err)
 	}
@@ -120,7 +137,8 @@ func (m *OrderModel) Create(ctx context.Context, order *Order) (*Order, error) {
 }
 
 // Cancel changes a pending or confirmed (paid) order of userID to cancelled and
-// saves the order.cancelled event, which makes Payments refund a paid one. The row lock means two concurrent cancels cannot both win.
+// saves the order.cancelled event, which makes Payments refund a paid one.
+// The row lock means two concurrent cancels cannot both win.
 func (m *OrderModel) Cancel(ctx context.Context, id, userID string) error {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
@@ -147,14 +165,21 @@ func (m *OrderModel) Cancel(ctx context.Context, id, userID string) error {
 	return nil
 }
 
-// ExpirePending marks every stale pending reservation as expired. The single
-// UPDATE is safe with several replicas running the worker at the same time.
-// Releasing the held seats in Events is added in the integration phase.
+// ExpirePending marks every stale pending reservation as expired and plans the
+// release of its seats, in one statement. It is safe with several replicas
+// running the worker at the same time.
 func (m *OrderModel) ExpirePending(ctx context.Context) (int64, error) {
 	tag, err := m.pool.Exec(ctx, `
-		UPDATE orders
-		SET status = 'expired', updated_at = now()
-		WHERE status = 'pending' AND expires_at < now()`,
+		WITH expired AS (
+			UPDATE orders
+			SET status = 'expired', updated_at = now()
+			WHERE status = 'pending' AND expires_at < now()
+			RETURNING id
+		)
+		INSERT INTO seat_releases (order_id, correlation_id)
+		SELECT id, $1 FROM expired
+		ON CONFLICT (order_id) DO NOTHING`,
+		correlation.ID(ctx),
 	)
 	if err != nil {
 		return 0, fmt.Errorf("expire pending orders: %w", err)

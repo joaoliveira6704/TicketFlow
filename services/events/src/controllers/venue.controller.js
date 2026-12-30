@@ -8,7 +8,8 @@ import { parse, currentUser } from '../utils/request.js';
 
 const idParam = z.object({ id: z.string().uuid() });
 
-const listQuery = z.object({
+// Also used by the GraphQL resolvers
+export const listQuery = z.object({
   city: z.string().trim().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).default(0),

@@ -12,7 +12,8 @@ const isoDateTime = z.string().datetime({ offset: true }).transform((value) => n
 
 const idParam = z.object({ id: z.string().uuid() });
 
-const listQuery = z.object({
+// Also used by the GraphQL resolvers
+export const listQuery = z.object({
   q: z.string().trim().min(1).optional(),
   city: z.string().trim().min(1).optional(),
   category: z.enum(EVENT_CATEGORIES).optional(),
@@ -83,7 +84,7 @@ export async function update(req, res, next) {
   try {
     const { id } = parse(idParam, req.params);
     const changes = parse(updateBody, req.body);
-    res.status(200).json(await eventService.updateEvent(id, changes, currentUser(req)));
+    res.status(200).json(await eventService.updateEvent(id, changes, currentUser(req), req.correlationId));
   } catch (err) {
     next(err);
   }

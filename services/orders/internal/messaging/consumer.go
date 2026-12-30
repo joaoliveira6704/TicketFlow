@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/rs/zerolog/log"
 
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/correlation"
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/models"
@@ -28,7 +28,7 @@ func handleDelivery(ctx context.Context, service Service, delivery amqp.Delivery
 	err := handleMessage(ctx, service, delivery.Body)
 	if err == nil {
 		if err := delivery.Ack(false); err != nil {
-			log.Printf("orders messaging: ack: %v", err)
+			log.Error().Err(err).Msg("could not ack message")
 		}
 		return
 	}
@@ -38,9 +38,10 @@ func handleDelivery(ctx context.Context, service Service, delivery amqp.Delivery
 
 	permanent := errors.Is(err, errInvalidMessage) || errors.Is(err, models.ErrNotFound)
 	requeue := !permanent && !delivery.Redelivered
-	log.Printf("orders messaging: %s failed (retry=%t): %v", delivery.RoutingKey, requeue, err)
+	log.Error().Err(err).Str("correlationId", delivery.CorrelationId).Str("eventType", delivery.RoutingKey).
+		Bool("retry", requeue).Msg("could not process message")
 	if err := delivery.Nack(false, requeue); err != nil {
-		log.Printf("orders messaging: nack: %v", err)
+		log.Error().Err(err).Msg("could not nack message")
 	}
 }
 
@@ -61,8 +62,8 @@ func handleMessage(ctx context.Context, service Service, body []byte) error {
 	}
 
 	ctx = correlation.With(ctx, message.CorrelationID)
-	log.Printf("orders messaging: received %s orderId=%s correlationId=%s",
-		message.Type, message.Data.OrderID, correlation.ID(ctx))
+	log.Ctx(ctx).Info().Str("eventType", message.Type).Str("messageId", message.ID).
+		Str("orderId", message.Data.OrderID).Msg("event received")
 
 	switch message.Type {
 	case paymentSucceeded:

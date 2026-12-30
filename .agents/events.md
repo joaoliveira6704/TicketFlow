@@ -6,7 +6,7 @@ One topic exchange: `ticketflow.events`. Routing key = event name. Each consumer
 | --- | --- | --- | --- |
 | `order.created` | orders | notifications | Tell the customer the reservation is held |
 | `payment.succeeded` | payments | orders, notifications | Orders confirms the order |
-| `payment.failed` | payments | orders, notifications | Orders releases seats in Events |
+| `payment.failed` | payments | orders, notifications | Orders cancels the order and releases the seats in Events over REST |
 | `order.confirmed` | orders | tickets | Tickets issues the tickets |
 | `order.cancelled` | orders | payments, tickets, notifications | Payments refunds; Tickets cancels the order's tickets |
 | `tickets.issued` | tickets | notifications | Send tickets to the customer |
@@ -39,7 +39,7 @@ Notifications builds the message text from `data`. Missing required fields send 
 | `tickets.issued` | `orderId`, `userId` | `tickets: [{ "code": "..." }]` |
 | `event.updated` | `eventId` | `name`, `status`, `userIds` (ticket holders to notify) |
 
-`event.updated` reaches ticket holders only if the publisher lists them in `userIds`: Notifications can't read the Tickets database. Without `userIds` the message is acknowledged and nobody is notified.
+`event.updated` reaches ticket holders only if the publisher lists them in `userIds`: Notifications can't read the Tickets database. Events takes them from its own `reservations` table (users holding seats). Without `userIds` the message is acknowledged and nobody is notified.
 
 ## Payment events
 

@@ -13,7 +13,7 @@ export const swaggerSpec = swaggerJsdoc({
       description: 'Simulated payments and refunds. All routes are reached through the gateway at /api/payments.',
     },
     servers: [{ url: '/' }],
-    security: [{ gatewayUser: [] }],
+    security: [{ bearerAuth: [] }, { gatewayUser: [] }],
   },
   apis: [path.join(root, 'swagger.yaml'), path.join(root, 'src/routes/*.js')],
 });

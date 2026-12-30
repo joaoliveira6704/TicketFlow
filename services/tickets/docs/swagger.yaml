@@ -9,8 +9,9 @@ info:
     Digital tickets with a unique code (QR) and entrance validation.
 
     **Who is calling.** The API Gateway (Traefik) validates the JWT and passes the caller in two headers:
-    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Until the gateway is in place,
-    send them yourself. Listing a customer's tickets needs `X-User-Id`; reading and validating by code are public.
+    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Through
+    the gateway, click **Authorize** and paste a token: Traefik sets the headers itself. Only fill them in when
+    calling the service port directly. Every endpoint needs `X-User-Id`; validating needs the organizer or admin role.
 
     **Errors** always have the same body: `{ "error": { "code": "NOT_FOUND", "message": "..." } }`.
 
@@ -26,6 +27,10 @@ tags:
     description: Tickets issued after an order is confirmed.
   - name: Health
     description: Used by Docker / Swarm to check the service is alive.
+
+security:
+  - bearerAuth: []
+  - {}
 
 paths:
   /api/tickets:
@@ -50,7 +55,10 @@ paths:
     get:
       tags: [Tickets]
       summary: Get a ticket by code
+      description: For the owner of the ticket, organizers and admins. Anyone else gets 404.
       parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
         - $ref: '#/components/parameters/TicketCode'
       responses:
         '200':
@@ -59,6 +67,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Ticket'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -66,8 +76,10 @@ paths:
     patch:
       tags: [Tickets]
       summary: Validate a ticket at the entrance
-      description: Marks a valid ticket as used. A ticket can be validated only once.
+      description: Marks a valid ticket as used. A ticket can be validated only once. Organizers and admins only.
       parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRole'
         - $ref: '#/components/parameters/TicketCode'
       responses:
         '200':
@@ -76,6 +88,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Ticket'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The caller is not an organizer or admin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -98,15 +118,30 @@ paths:
                 $ref: '#/components/schemas/Health'
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token from POST /api/users/auth/login. Checked by the gateway, not by this service.
+
   parameters:
     UserId:
       name: X-User-Id
       in: header
-      required: true
+      required: false
       description: Caller id, set by Traefik forwardAuth
       schema:
         type: string
         format: uuid
+    UserRole:
+      name: X-User-Role
+      in: header
+      required: false
+      description: Caller role, set by Traefik forwardAuth
+      schema:
+        type: string
+        enum: [customer, organizer, admin]
     TicketCode:
       name: code
       in: path
