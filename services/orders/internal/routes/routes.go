@@ -15,7 +15,7 @@ func Register(r *gin.Engine, h *handlers.OrderHandler) {
 
 	api := r.Group("/api") // /api
 	// Every order endpoint needs the identity forwarded by the gateway.
-	orders := api.Group("/orders", middlewares.Identity()) // /api/orders
+	orders := api.Group("/orders", middlewares.Correlation(), middlewares.Identity()) // /api/orders
 	{
 		orders.GET("", h.List)          // GET    /api/orders (my orders)
 		orders.GET("/stats", h.Stats)   // GET    /api/orders/stats?eventId=...

@@ -356,6 +356,7 @@ services:
       PORT: "3000"
       MONGO_URL: mongodb://payments-db:27017/payments
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      ORDERS_URL: http://orders:8080
       JWT_SECRET: change-me
       LOG_LEVEL: info
     networks:
@@ -389,6 +390,14 @@ services:
       LOG_LEVEL: info
     networks:
       - ticketflow
+    # Both replicas consume the same durable queue (competing consumers), so
+    # scaling spreads the messages; if all replicas are down, messages wait.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     deploy:
       replicas: 2
       update_config:
@@ -426,6 +435,8 @@ services:
         target: /usr/share/nginx/html/orders.yaml
       - source: docs_tickets
         target: /usr/share/nginx/html/tickets.yaml
+      - source: docs_notifications
+        target: /usr/share/nginx/html/notifications.yaml
     deploy:
       replicas: 2
       update_config:
@@ -459,6 +470,8 @@ configs:
     file: ./services/orders/docs/swagger.yaml
   docs_tickets:
     file: ./services/tickets/docs/swagger.yaml
+  docs_notifications:
+    file: ./services/notifications/swagger.yaml
 
 volumes:
   rabbitmq_data:

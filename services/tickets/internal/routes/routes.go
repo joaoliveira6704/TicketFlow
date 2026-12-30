@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/handlers"
+	"github.com/joaoliveira6704/TicketFlow/services/tickets/internal/middlewares"
 )
 
 func Register(r *gin.Engine, h *handlers.TicketHandler) {
@@ -12,8 +13,8 @@ func Register(r *gin.Engine, h *handlers.TicketHandler) {
 		c.JSON(200, gin.H{"status": "ok"})
 	})
 
-	api := r.Group("/api")           // /api
-	tickets := api.Group("/tickets") // /api/tickets
+	api := r.Group("/api")                                      // /api
+	tickets := api.Group("/tickets", middlewares.Correlation()) // /api/tickets
 	{
 		tickets.GET("", h.ListMine)                  // GET   /api/tickets (my tickets)
 		tickets.GET("/:code", h.GetByCode)           // GET   /api/tickets/{code}

@@ -26,6 +26,18 @@ func (f *fakeStore) Validate(ctx context.Context, code string) (*models.Ticket, 
 	return f.ticket, f.err
 }
 
+func (f *fakeStore) IssueForOrder(ctx context.Context, messageID string, order models.ConfirmedOrder) error {
+	return f.err
+}
+
+func (f *fakeStore) CancelForOrder(ctx context.Context, messageID, orderID string) error {
+	return f.err
+}
+
+func (f *fakeStore) PublishPending(ctx context.Context, limit int, publish func(context.Context, models.Event) error) (int, error) {
+	return 0, f.err
+}
+
 func TestTicketServiceListByUser(t *testing.T) {
 	want := []models.Ticket{{ID: "1", UserID: "u1"}}
 	service := NewTicketService(&fakeStore{tickets: want})

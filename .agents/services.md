@@ -48,7 +48,7 @@ Venues, events, ticket types (name, price, capacity, available seats), search.
 
 Reservations, orders, reservation expiry (10 minutes), sales stats per event.
 
-- Order states: `pending → confirmed | cancelled | expired`.
+- Order states: `pending → confirmed | cancelled | expired`, `confirmed → cancelled` (refunded by Payments).
 - High concurrency during sales peaks. Never check-then-update; rely on the atomic update in Events.
 - A background goroutine expires `pending` orders older than 10 minutes and releases seats.
 

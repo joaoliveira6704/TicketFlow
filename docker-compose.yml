@@ -1,4 +1,9 @@
 services:
+  # Local dev gateway. Only services that are currently buildable are routed
+  # here (events, orders, tickets, payments, notifications); the full routing table lives
+  # in docker-stack.yml.
+  # forwardAuth is not configured locally because the Users service is not
+  # part of this compose file yet.
   # Local dev gateway: single entry point at http://localhost.
   # Same JWT check as docker-stack.yml: the "auth" forwardAuth middleware
   # (defined on the users service below) calls /api/users/auth/verify and
@@ -34,6 +39,7 @@ services:
       - ./services/events/swagger.yaml:/usr/share/nginx/html/events.yaml:ro
       - ./services/orders/docs/swagger.yaml:/usr/share/nginx/html/orders.yaml:ro
       - ./services/tickets/docs/swagger.yaml:/usr/share/nginx/html/tickets.yaml:ro
+      - ./services/notifications/swagger.yaml:/usr/share/nginx/html/notifications.yaml:ro
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.docs.rule=PathPrefix(`/api/docs`)"
@@ -43,6 +49,24 @@ services:
       - "traefik.http.services.docs.loadbalancer.server.port=80"
     restart: unless-stopped
 
+  # Message broker: one topic exchange (ticketflow.events), see .agents/events.md
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    ports:
+      - "5672:5672"   # AMQP
+      - "15672:15672" # management UI
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
   users-db:
     image: postgres:17-alpine
     container_name: users-db
@@ -166,6 +190,8 @@ services:
     environment:
       PORT: "8080"
       DATABASE_URL: postgres://ticketflow:ticketflow@orders-db:5432/orders?sslmode=disable
+      # Not in depends_on: Orders works without the broker and reconnects by itself
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
     ports:
       - "8081:8080"
     depends_on:
@@ -360,7 +386,89 @@ services:
         condition: service_healthy
     restart: "no"
 
+  payments-db:
+    image: mongo:7
+    container_name: payments-db
+    volumes:
+      - payments_db_data:/data/db
+    ports:
+      - "27019:27017" # 27018 is taken by notifications-db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  payments:
+    build: ./services/payments
+    image: ticketflow/payments:latest
+    container_name: payments
+    environment:
+      PORT: "3000"
+      MONGO_URL: mongodb://payments-db:27017/payments
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      ORDERS_URL: http://orders:8080
+      LOG_LEVEL: info
+    ports:
+      - "3005:3000"
+    depends_on:
+      payments-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.payments.rule=PathPrefix(`/api/payments`)"
+      - "traefik.http.routers.payments.entrypoints=web"
+      - "traefik.http.services.payments.loadbalancer.server.port=3000"
+
+  notifications-db:
+    image: mongo:7
+    container_name: notifications-db
+    volumes:
+      - notifications_db_data:/data/db
+    ports:
+      - "27018:27017" # 27017 is left free for a MongoDB installed on the host
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  notifications:
+    build: ./services/notifications
+    image: ticketflow/notifications:latest
+    container_name: notifications
+    environment:
+      PORT: "3000"
+      MONGO_URL: mongodb://notifications-db:27017/notifications
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      LOG_LEVEL: info
+    ports:
+      - "3006:3000"
+    depends_on:
+      notifications-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.notifications.rule=PathPrefix(`/api/notifications`)"
+      - "traefik.http.routers.notifications.entrypoints=web"
+      - "traefik.http.services.notifications.loadbalancer.server.port=3000"
+
 volumes:
+  rabbitmq_data:
+  payments_db_data:
+  notifications_db_data:
   users_db_data:
   orders_db_data:
   events_db_data:

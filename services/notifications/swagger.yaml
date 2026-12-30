@@ -1,0 +1,265 @@
+# OpenAPI spec for the Notifications service, served at /api/notifications/docs.
+# Keep it in sync with src/routes/ and the Zod schemas in src/controllers/:
+# a new or changed endpoint must be updated here in the same commit.
+openapi: 3.0.3
+info:
+  title: TicketFlow Notifications API
+  version: 1.0.0
+  description: |
+    Notification history of the TicketFlow platform.
+
+    **Where notifications come from.** The service consumes domain events from RabbitMQ
+    (`order.created`, `payment.succeeded`, `payment.failed`, `order.cancelled`, `tickets.issued`,
+    `event.updated`) and turns each one into a notification for the customer. Email is simulated:
+    the message is written to the service log. Admins can also send a manual notification.
+
+    **Who is calling.** The API Gateway (Traefik) validates the JWT and passes the caller in two headers:
+    `X-User-Id` (uuid) and `X-User-Role` (`admin`, `organizer` or `customer`). Until the gateway is in place,
+    send them yourself. Every endpoint except the docs needs `X-User-Id`.
+
+    **Errors** always have the same body: `{ "error": { "code": "NOTIFICATION_NOT_FOUND", "message": "..." } }`.
+servers:
+  - url: /
+    description: This server (directly on port 3006, or through the gateway)
+tags:
+  - name: Notifications
+    description: The caller's notifications.
+  - name: Health
+    description: Used by Docker / Swarm to check the service is alive.
+
+paths:
+  /api/notifications:
+    get:
+      tags: [Notifications]
+      summary: List my notifications
+      description: Newest first. Admins can read another user's history with `userId`.
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+        - name: userId
+          in: query
+          description: Admins only. Whose history to read (default is the caller).
+          schema: { type: string, format: uuid }
+        - name: type
+          in: query
+          description: Only this type, e.g. `tickets.issued` or `manual`.
+          schema: { $ref: '#/components/schemas/NotificationType' }
+        - name: read
+          in: query
+          description: '`false` for unread notifications only, `true` for read ones only.'
+          schema: { type: boolean }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: The notifications
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Notification' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Notifications]
+      summary: Send a manual notification (admin)
+      description: Stores the notification with type `manual` and sends it (simulated email).
+      parameters:
+        - $ref: '#/components/parameters/UserIdRequired'
+        - $ref: '#/components/parameters/UserRole'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationCreate' }
+            example:
+              userId: 00000000-0000-0000-0000-000000000001
+              subject: Doors open at 20:00
+              message: The doors for tonight's concert open one hour earlier.
+      responses:
+        '201':
+          description: Created and sent
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notification' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/notifications/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/UserIdRequired'
+      - $ref: '#/components/parameters/UserRole'
+    get:
+      tags: [Notifications]
+      summary: Get a notification
+      description: Only its owner or an admin. Anyone else gets 404.
+      responses:
+        '200':
+          description: The notification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notification' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Notifications]
+      summary: Mark a notification as read or unread
+      description: Only its owner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationUpdate' }
+            example: { read: true }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notification' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Notifications]
+      summary: Delete a notification
+      description: Only its owner or an admin.
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      responses:
+        '200':
+          description: The service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserIdRequired:
+      name: X-User-Id
+      in: header
+      required: true
+      description: The caller's user id (set by the gateway). Missing → 401 `UNAUTHENTICATED`.
+      schema: { type: string, format: uuid }
+    UserRole:
+      name: X-User-Role
+      in: header
+      description: The caller's role (set by the gateway). Missing means `customer`.
+      schema:
+        type: string
+        enum: [admin, organizer, customer]
+        default: customer
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+
+  headers:
+    Location:
+      description: URL of the new resource
+      schema: { type: string }
+
+  schemas:
+    NotificationType:
+      type: string
+      description: The domain event that caused the notification, or `manual` when an admin sent it.
+      enum: [order.created, payment.succeeded, payment.failed, order.cancelled, tickets.issued, event.updated, manual]
+
+    Notification:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/NotificationType' }
+        channel: { type: string, enum: [email], description: Email is simulated (written to the log). }
+        subject: { type: string, example: Your tickets are ready }
+        message: { type: string, example: '2 tickets for order 0a000000-0000-4000-8000-000000000002 were issued: TF-DEMO-0001, TF-DEMO-0002. Show the QR code at the entrance.' }
+        data:
+          type: object
+          additionalProperties: true
+          description: The event payload (e.g. orderId, eventId, tickets).
+        status: { type: string, enum: [pending, sent] }
+        sourceMessageId:
+          type: string
+          nullable: true
+          description: Id of the RabbitMQ message that caused it. Null for manual notifications.
+        correlationId: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        sentAt: { type: string, format: date-time, nullable: true }
+        readAt: { type: string, format: date-time, nullable: true }
+    NotificationCreate:
+      type: object
+      additionalProperties: false
+      required: [userId, subject, message]
+      properties:
+        userId: { type: string, format: uuid }
+        subject: { type: string, minLength: 1, maxLength: 200 }
+        message: { type: string, minLength: 1, maxLength: 2000 }
+        data: { type: object, additionalProperties: true }
+    NotificationUpdate:
+      type: object
+      additionalProperties: false
+      required: [read]
+      properties:
+        read: { type: boolean }
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: VALIDATION_ERROR, message: 'id: Invalid uuid' } }
+    Unauthorized:
+      description: No caller identity
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: UNAUTHENTICATED, message: Missing user identity } }
+    Forbidden:
+      description: The caller's role is not allowed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: FORBIDDEN, message: Only admins can send notifications } }
+    NotFound:
+      description: Not found (or not yours)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: NOTIFICATION_NOT_FOUND, message: Notification 5f0c... not found } }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/config"
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/handlers"
+	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/messaging"
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/models"
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/routes"
 	"github.com/joaoliveira6704/TicketFlow/services/orders/internal/services"
@@ -38,6 +39,18 @@ func main() {
 	// Release seats of reservations that were never paid, in every replica.
 	go service.RunExpiryWorker(ctx, services.ExpiryInterval)
 
+	// Publish order.* and react to payment.*. Runs apart from the REST API,
+	// which keeps working while the broker is down.
+	messagingDone := make(chan struct{})
+	go func() {
+		defer close(messagingDone)
+		if cfg.RabbitMQURL == "" {
+			log.Print("orders service: RABBITMQ_URL is not set, running without messaging")
+			return
+		}
+		messaging.Run(ctx, cfg.RabbitMQURL, service)
+	}()
+
 	router := gin.Default()
 	routes.Register(router, handler)
 
@@ -59,6 +72,10 @@ func main() {
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			log.Printf("orders service shutdown: %v", err)
+		}
+		select {
+		case <-messagingDone:
+		case <-shutdownCtx.Done():
 		}
 	case err := <-errCh:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {

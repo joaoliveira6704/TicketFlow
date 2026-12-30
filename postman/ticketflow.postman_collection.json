@@ -10,6 +10,8 @@
     { "key": "eventsDirectUrl", "value": "http://localhost:3002" },
     { "key": "ordersDirectUrl", "value": "http://localhost:8081" },
     { "key": "ticketsDirectUrl", "value": "http://localhost:8082" },
+    { "key": "paymentsDirectUrl", "value": "http://localhost:3005" },
+    { "key": "notificationsDirectUrl", "value": "http://localhost:3006" },
     { "key": "usersDirectUrl", "value": "http://localhost:3001" },
     { "key": "userId", "value": "00000000-0000-0000-0000-000000000001" },
     { "key": "organizerId", "value": "33333333-3333-4333-8333-333333333333" },
@@ -20,6 +22,10 @@
     { "key": "ticketTypeId", "value": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" },
     { "key": "orderId", "value": "0a000000-0000-4000-8000-000000000002" },
     { "key": "ticketCode", "value": "TF-DEMO-0001" },
+    { "key": "payOrderId", "value": "" },
+    { "key": "paymentId", "value": "" },
+    { "key": "notificationId", "value": "" },
+    { "key": "availabilityDate", "value": "2027-01-01" }
     { "key": "availabilityDate", "value": "2027-01-01" },
     { "key": "token", "value": "" },
     { "key": "newUserId", "value": "" },
@@ -448,6 +454,17 @@
               "path": ["api", "users", "{{newUserId}}", "status"]
             }
           }
+        },
+        {
+          "name": "Notifications OpenAPI (YAML)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/docs/notifications.yaml",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "docs", "notifications.yaml"]
+            }
+          }
         }
       ]
     },
@@ -813,7 +830,7 @@
           "name": "Cancel order",
           "request": {
             "method": "DELETE",
-            "description": "Only pending orders can be cancelled; other statuses return 409.",
+            "description": "Pending and confirmed orders can be cancelled; a confirmed (paid) one is refunded. Other statuses return 409.",
             "header": [
               {
                 "key": "X-User-Id",
@@ -910,6 +927,559 @@
               "raw": "{{baseUrl}}/api/tickets/{{ticketCode}}/validate",
               "host": ["{{baseUrl}}"],
               "path": ["api", "tickets", "{{ticketCode}}", "validate"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payments",
+      "description": "Payments service (simulated). Run \"Create order to pay\" first: it saves a new pending order in {{payOrderId}}. Test cards: 4242424242424242 approves, 4000000000000002 is declined, 4000000000009995 has insufficient funds.",
+      "item": [
+        {
+          "name": "Health (direct)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{paymentsDirectUrl}}/health",
+              "host": [
+                "{{paymentsDirectUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          }
+        },
+        {
+          "name": "OpenAPI JSON",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/docs.json",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "docs.json"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create order to pay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('payOrderId', pm.response.json().id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Creates a pending order and saves its id in {{payOrderId}}.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"{{eventId}}\",\n  \"items\": [\n    {\n      \"ticketTypeId\": \"{{ticketTypeId}}\",\n      \"quantity\": 2,\n      \"unitPrice\": 2500\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pay order - approved card",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('paymentId', pm.response.json().id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Publishes payment.succeeded and saves the id in {{paymentId}}. Run it again to get 409 ORDER_ALREADY_PAID.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": \"{{payOrderId}}\",\n  \"cardNumber\": \"4242424242424242\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Order is confirmed",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{payOrderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{payOrderId}}"
+              ]
+            },
+            "description": "Wait about a second after paying: Orders confirms the order through RabbitMQ."
+          }
+        },
+        {
+          "name": "List my payments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get payment by id",
+          "request": {
+            "method": "GET",
+            "description": "Owner or admin. Anyone else gets 404.",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cancel the paid order",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{payOrderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{payOrderId}}"
+              ]
+            },
+            "description": "Orders publishes order.cancelled and Payments refunds the payment."
+          }
+        },
+        {
+          "name": "Payment is refunded",
+          "request": {
+            "method": "GET",
+            "description": "Wait about a second after cancelling: status is refunded.",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create another order (to decline)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('payOrderId', pm.response.json().id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Creates a pending order and saves its id in {{payOrderId}}.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"{{eventId}}\",\n  \"items\": [\n    {\n      \"ticketTypeId\": \"{{ticketTypeId}}\",\n      \"quantity\": 2,\n      \"unitPrice\": 2500\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pay order - declined card",
+          "request": {
+            "method": "POST",
+            "description": "Answers 201 with status failed and publishes payment.failed. Orders then cancels the order.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": \"{{payOrderId}}\",\n  \"cardNumber\": \"4000000000000002\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Order is cancelled",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{payOrderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{payOrderId}}"
+              ]
+            },
+            "description": "Wait about a second after the declined payment."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "description": "Notifications service. Notifications are created from RabbitMQ domain events (order.created, payment.*, order.cancelled, tickets.issued, event.updated); admins can also send a manual one. Every request needs the caller identity. Run \"Send manual notification (admin)\" first: it saves {{notificationId}} for the requests below.",
+      "item": [
+        {
+          "name": "Health (direct)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{notificationsDirectUrl}}/health",
+              "host": ["{{notificationsDirectUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "OpenAPI JSON",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/notifications/docs.json",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "notifications", "docs.json"]
+            }
+          }
+        },
+        {
+          "name": "Send manual notification (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('notificationId', pm.response.json().id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Admin only. Stores a notification with type manual and sends it (simulated email: see the service log). Saves the new id in {{notificationId}}.",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              {
+                "key": "X-User-Id",
+                "value": "{{adminId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "admin",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"subject\": \"Doors open at 20:00\",\n  \"message\": \"The doors for tonight's concert open one hour earlier.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/notifications",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "notifications"]
+            }
+          }
+        },
+        {
+          "name": "List my notifications",
+          "request": {
+            "method": "GET",
+            "description": "Newest first. Optional filters: type (e.g. tickets.issued), read (true/false), limit, offset.",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/notifications?limit=20&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "notifications"],
+              "query": [
+                { "key": "limit", "value": "20" },
+                { "key": "offset", "value": "0" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List my unread notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/notifications?read=false",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "notifications"],
+              "query": [
+                { "key": "read", "value": "false" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List a user's notifications (admin)",
+          "request": {
+            "method": "GET",
+            "description": "Admins can read another user's history with ?userId=. Other roles get 403.",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{adminId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              },
+              {
+                "key": "X-User-Role",
+                "value": "admin",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/notifications?userId={{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "notifications"],
+              "query": [
+                { "key": "userId", "value": "{{userId}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get notification by id",
+          "request": {
+            "method": "GET",
+            "description": "Owner or admin. Anyone else gets 404.",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/notifications/{{notificationId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "notifications", "{{notificationId}}"]
+            }
+          }
+        },
+        {
+          "name": "Mark notification as read",
+          "request": {
+            "method": "PATCH",
+            "description": "Owner only. Send {\"read\": false} to mark it unread again.",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"read\": true\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/notifications/{{notificationId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "notifications", "{{notificationId}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete notification",
+          "request": {
+            "method": "DELETE",
+            "description": "Owner or admin.",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "{{userId}}",
+                "description": "Set by Traefik forwardAuth in the full stack"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/notifications/{{notificationId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "notifications", "{{notificationId}}"]
             }
           }
         }
